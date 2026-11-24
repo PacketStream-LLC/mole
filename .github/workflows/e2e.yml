@@ -1,0 +1,156 @@
+name: e2e
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: e2e-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  unit-e2e:
+    name: Build, vet, gofmt and in-process e2e
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Run Go checks
+        run: scripts/test go
+
+  # The admin UI. Regenerates API types from the tower's own OpenAPI document and
+  # fails when the committed types have drifted from the server.
+  web:
+    name: Admin UI typecheck and build
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+
+      - name: Run web checks
+        run: scripts/test web
+
+  # The embedded-UI build line. Image builds use -tags embedui to serve the admin UI
+  # from the tower binary, so that tag is compiled and tested here: an unexercised tag breaks silently.
+  embed-ui:
+    name: Embedded UI build line (-tags embedui)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+
+      - name: Run embedded UI checks
+        run: scripts/test ui
+
+  # Schema portability. The tower runs on SQLite, Postgres and MySQL/MariaDB, and the
+  # differences that matter are invisible on SQLite: a MySQL DSN without parseTime
+  # yields unscannable timestamps, and Postgres enforces types SQLite tolerates.
+  # Service containers supply the DSNs the migration tests skip without.
+  database:
+    name: Schema on Postgres and MariaDB
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: mole
+          POSTGRES_PASSWORD: mole
+          POSTGRES_DB: mole
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U mole -d mole"
+          --health-interval 3s
+          --health-timeout 3s
+          --health-retries 20
+      mariadb:
+        image: mariadb:11
+        env:
+          MARIADB_USER: mole
+          MARIADB_PASSWORD: mole
+          MARIADB_DATABASE: mole
+          MARIADB_ROOT_PASSWORD: root
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd "healthcheck.sh --connect --innodb_initialized"
+          --health-interval 3s
+          --health-timeout 3s
+          --health-retries 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      # The DSNs are supplied here so scripts/test uses these service containers
+      # rather than starting its own compose fixture. Ports are the defaults, which
+      # is what differs from the local fixture.
+      - name: Run database checks
+        env:
+          MOLE_TEST_POSTGRES_DSN: postgres://mole:mole@127.0.0.1:5432/mole?sslmode=disable
+          MOLE_TEST_MYSQL_DSN: mysql://mole:mole@127.0.0.1:3306/mole
+          # Fail instead of skipping: this job exists to run these, so a missing DSN
+          # is a broken workflow, not a reason to pass.
+          MOLE_TEST_REQUIRE_DB: "1"
+        run: scripts/test db
+
+  container-e2e:
+    name: Containerized e2e (compose)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Run containerized e2e
+        run: scripts/test e2e
+
+  http-proxy-e2e:
+    name: HTTP proxy e2e (nginx over UDS)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Run HTTP proxy e2e
+        run: scripts/test http

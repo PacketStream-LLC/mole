@@ -1,0 +1,35 @@
+# Compiled binaries. Builds write to /out inside Docker, but a local
+# `go build -o mole ./cmd/mole` would otherwise drop an untracked 20MB+ file here.
+/mole
+/mole-server
+/echo
+/e2ectl
+/httporigin
+/httpcheck
+
+# Local tower/agent state.
+*.db
+*.db-journal
+*.sqlite
+*.state.json
+/tower-data/
+/server-data/
+
+# A local workspace, e.g. one that builds a distribution against this checkout.
+go.work
+go.work.sum
+
+# Admin UI.
+web/node_modules/
+web/dist/
+
+# Admin UI assets staged for //go:embed by scripts/build-ui. These are a copy of
+# web/dist, so they are just as much a build artifact. PLACEHOLDER.md IS tracked:
+# //go:embed needs the directory to exist and be non-empty for `-tags embedui` to
+# compile at all, including in a clone that has never run npm.
+/pkg/tower/webui/dist/*
+!/pkg/tower/webui/dist/PLACEHOLDER.md
+
+# Editor and OS noise.
+.DS_Store
+*.swp

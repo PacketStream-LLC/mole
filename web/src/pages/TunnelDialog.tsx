@@ -1,0 +1,361 @@
+import { TriangleAlertIcon } from "lucide-react";
+import { useState } from "react";
+import type { ReactNode } from "react";
+
+import { displayName } from "@/api/health";
+import type { ClientInfo } from "@/api/types";
+import { Alert, AlertDescription, AlertTitle } from "@/components/reui/alert";
+import { Button } from "@/components/ui/button";
+import {
+  Dialog,
+  DialogClose,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "@/components/ui/empty";
+import {
+  Field,
+  FieldDescription,
+  FieldGroup,
+  FieldLabel,
+  FieldTitle,
+} from "@/components/ui/field";
+import { Input } from "@/components/ui/input";
+import {
+  Select,
+  SelectContent,
+  SelectGroup,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
+import { Skeleton } from "@/components/ui/skeleton";
+import { Spinner } from "@/components/ui/spinner";
+import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
+
+export interface TunnelValues {
+  client_id: string;
+  name: string;
+  target: string;
+  mode: string;
+}
+
+export interface TunnelInitial extends TunnelValues {
+  id: string;
+}
+
+/**
+ * TunnelDialog creates or edits a tunnel.
+ *
+ * The tower is the single source of truth for tunnels, so a tunnel defined here needs
+ * no configuration file on the client: the tower records it and pushes the assignment
+ * to the client, which then serves it.
+ *
+ * It is a dialog rather than a panel on the page because defining a tunnel is a task
+ * with an outcome, not a view. Opening it inline pushed the listing down the page, so
+ * the rows an operator was reading moved while they were reading them, and on a narrow
+ * viewport the form landed off-screen with no sign it had opened at all.
+ */
+export function TunnelDialog({
+  open,
+  clients,
+  pinnedClient,
+  initial,
+  loading = false,
+  loadError,
+  busy,
+  error,
+  onSubmit,
+  onClose,
+}: {
+  open: boolean;
+  clients: ClientInfo[];
+  /** pinnedClient is set when creation is scoped to a client detail route. */
+  pinnedClient?: ClientInfo;
+  /** initial is set when editing; absent when creating. */
+  initial?: TunnelInitial;
+  /** loading covers the edit case, where the target arrives in its own request. */
+  loading?: boolean;
+  /** loadError replaces the form: without the current values there is nothing to edit. */
+  loadError?: string;
+  busy: boolean;
+  error?: string;
+  onSubmit: (values: TunnelValues) => void;
+  onClose: () => void;
+}) {
+  const editing = initial !== undefined;
+  const pinnedCreateClient = editing ? undefined : pinnedClient;
+
+  const title = editing ? "Edit tunnel" : "Add tunnel";
+  const description = pinnedCreateClient
+    ? `Publishes an address on ${displayName(pinnedCreateClient)} through the tower.`
+    : "Publishes an address on the client's machine through the tower.";
+
+  return (
+    <Dialog
+      open={open}
+      onOpenChange={(next) => {
+        if (!next) onClose();
+      }}
+    >
+      <DialogContent className="sm:max-w-lg">
+        {loadError ? (
+          <Shell title={title} description={description}>
+            <Alert variant="destructive">
+              <TriangleAlertIcon />
+              <AlertTitle>That tunnel could not be loaded</AlertTitle>
+              <AlertDescription>{loadError}</AlertDescription>
+            </Alert>
+          </Shell>
+        ) : loading ? (
+          <Shell title={title} description={description}>
+            <Loading />
+          </Shell>
+        ) : clients.length === 0 ? (
+          <Shell title={title} description={description}>
+            <NoClients />
+          </Shell>
+        ) : (
+          <TunnelFields
+            // Remounting on the record drops stale field state when the dialog is
+            // reused for a different tunnel.
+            key={initial?.id ?? "new"}
+            title={title}
+            description={description}
+            clients={clients}
+            initial={initial}
+            pinnedClient={pinnedCreateClient}
+            busy={busy}
+            error={error}
+            onSubmit={onSubmit}
+          />
+        )}
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+/**
+ * Shell is the dialog minus the form, for the states that have no fields to submit.
+ *
+ * The title stays put across all of them so the dialog does not appear to change
+ * identity while it resolves what it can offer.
+ */
+function Shell({
+  title,
+  description,
+  children,
+}: {
+  title: string;
+  description: string;
+  children: ReactNode;
+}) {
+  return (
+    <>
+      <DialogHeader>
+        <DialogTitle>{title}</DialogTitle>
+        <DialogDescription>{description}</DialogDescription>
+      </DialogHeader>
+      {children}
+      <DialogFooter>
+        <DialogClose asChild>
+          <Button variant="outline">Close</Button>
+        </DialogClose>
+      </DialogFooter>
+    </>
+  );
+}
+
+/** Loading holds the dialog's shape while the target is read. */
+function Loading() {
+  return (
+    <div className="flex flex-col gap-5 py-4" aria-busy>
+      {[0, 1, 2].map((i) => (
+        <div key={i} className="flex flex-col gap-2">
+          <Skeleton className="h-4 w-16" />
+          <Skeleton className="h-9 w-full" />
+        </div>
+      ))}
+    </div>
+  );
+}
+
+/**
+ * NoClients replaces the form when nothing could serve a tunnel.
+ *
+ * A tunnel forwards to an address on a client's machine, so with no client the fields
+ * have nothing to describe. Saying so beats an enabled form that fails on submit.
+ */
+function NoClients() {
+  return (
+    <Empty className="border">
+      <EmptyHeader>
+        <EmptyTitle>No client to serve it</EmptyTitle>
+        <EmptyDescription>
+          A tunnel forwards to an address on a client's own machine. Connect a client,
+          then define what it publishes.
+        </EmptyDescription>
+      </EmptyHeader>
+    </Empty>
+  );
+}
+
+function TunnelFields({
+  title,
+  description,
+  clients,
+  initial,
+  pinnedClient,
+  busy,
+  error,
+  onSubmit,
+}: {
+  title: string;
+  description: string;
+  clients: ClientInfo[];
+  initial?: TunnelInitial;
+  /** pinnedClient is the client selected by the caller for this create flow. */
+  pinnedClient?: ClientInfo;
+  busy: boolean;
+  error?: string;
+  onSubmit: (values: TunnelValues) => void;
+}) {
+  const editing = initial !== undefined;
+
+  const [clientID, setClientID] = useState(
+    initial?.client_id ?? pinnedClient?.id ?? "",
+  );
+  const [name, setName] = useState(initial?.name ?? "");
+  const [target, setTarget] = useState(initial?.target ?? "");
+  const [mode, setMode] = useState(initial?.mode ?? "relayed");
+
+  const canSubmit = clientID !== "" && name.trim() !== "" && target.trim() !== "" && !busy;
+
+  return (
+    <form
+      onSubmit={(e) => {
+        e.preventDefault();
+        if (!canSubmit) return;
+        onSubmit({ client_id: clientID, name: name.trim(), target: target.trim(), mode });
+      }}
+    >
+      <DialogHeader>
+        <DialogTitle>{title}</DialogTitle>
+        <DialogDescription>{description}</DialogDescription>
+      </DialogHeader>
+
+      <FieldGroup className="py-4">
+        {!pinnedClient && (
+          <Field>
+            <FieldLabel htmlFor="tunnel-client">Client</FieldLabel>
+            <Select
+              value={clientID}
+              onValueChange={setClientID}
+              // The client owns the target address, so which client serves a tunnel is
+              // not something an edit can change: it would repoint the tunnel at a
+              // different machine's idea of that address.
+              disabled={editing}
+            >
+              <SelectTrigger id="tunnel-client">
+                <SelectValue placeholder="Select a client" />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectGroup>
+                  {clients.map((c) => (
+                    <SelectItem key={c.id} value={c.id}>
+                      {displayName(c)}
+                      {c.connected ? "" : " — offline"}
+                    </SelectItem>
+                  ))}
+                </SelectGroup>
+              </SelectContent>
+            </Select>
+            {editing && (
+              <FieldDescription>
+                Fixed: the target address belongs to this machine.
+              </FieldDescription>
+            )}
+          </Field>
+        )}
+
+        <Field>
+          <FieldLabel htmlFor="tunnel-name">Name</FieldLabel>
+          <Input
+            id="tunnel-name"
+            value={name}
+            onChange={(e) => setName(e.target.value)}
+            placeholder="web"
+            spellCheck={false}
+            autoComplete="off"
+            required
+          />
+          <FieldDescription>Unique for this client.</FieldDescription>
+        </Field>
+
+        <Field>
+          <FieldLabel htmlFor="tunnel-target">Target</FieldLabel>
+          <Input
+            id="tunnel-target"
+            value={target}
+            onChange={(e) => setTarget(e.target.value)}
+            placeholder="127.0.0.1:8080"
+            spellCheck={false}
+            autoComplete="off"
+            className="font-mono"
+            required
+          />
+          <FieldDescription>
+            The address on the client's own machine. Never shown to consumers.
+          </FieldDescription>
+        </Field>
+
+        <Field>
+          <FieldTitle id="tunnel-mode">Mode</FieldTitle>
+          {/* Two choices, so both stay visible with their trade-off: a dropdown hid
+              the alternative behind a click and showed only the chosen label. */}
+          <ToggleGroup
+            type="single"
+            value={mode}
+            onValueChange={(next) => {
+              if (next) setMode(next);
+            }}
+            variant="outline"
+            aria-labelledby="tunnel-mode"
+            className="w-full *:flex-1"
+          >
+            <ToggleGroupItem value="relayed">Relayed</ToggleGroupItem>
+            <ToggleGroupItem value="direct">Direct</ToggleGroupItem>
+          </ToggleGroup>
+          <FieldDescription>
+            {mode === "direct"
+              ? "Peer to peer where the network allows it, falling back to a server."
+              : "Always carried by a server."}
+          </FieldDescription>
+        </Field>
+
+        {error && (
+          <Alert variant="destructive">
+            <TriangleAlertIcon />
+            <AlertTitle>That tunnel was not saved</AlertTitle>
+            <AlertDescription>{error}</AlertDescription>
+          </Alert>
+        )}
+      </FieldGroup>
+
+      <DialogFooter>
+        <DialogClose asChild>
+          <Button type="button" variant="outline" disabled={busy}>
+            Cancel
+          </Button>
+        </DialogClose>
+        <Button type="submit" disabled={!canSubmit}>
+          {busy && <Spinner data-icon="inline-start" />}
+          {busy ? "Saving…" : editing ? "Save" : "Add tunnel"}
+        </Button>
+      </DialogFooter>
+    </form>
+  );
+}

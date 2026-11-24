@@ -1,0 +1,25 @@
+# A local workspace is no part of the image.
+go.work
+go.work.sum
+
+# Local state and build output: never wanted in an image, and copying them would also
+# bust the layer cache on every run.
+*.db
+*.db-journal
+*.sqlite
+*.state.json
+tower-data/
+server-data/
+
+# The admin UI is built separately; node_modules is large and platform-specific.
+web/node_modules/
+web/dist/
+
+# Locally staged embed assets (scripts/build-ui). The image builds the UI in its own
+# stage and copies the result into this path, so shipping a developer's copy would
+# only bust the layer cache and risk embedding stale bundles.
+pkg/tower/webui/dist/
+
+.git/
+.github/
+.DS_Store

@@ -1,0 +1,7 @@
+{
+  "tower_url": "https://tower.example.com",
+  "name": "laptop",
+  "state_file": "/var/lib/mole/client.state.json",
+  "ice_servers": [],
+  "export_dir": "/run/mole/client"
+}

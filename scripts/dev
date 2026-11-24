@@ -1,0 +1,316 @@
+#!/usr/bin/env bash
+# scripts/dev - drive the local development environment.
+#
+# The environment (deploy/dev/docker-compose.yml) runs two towers side by side, one
+# per auth provider, so the difference between them is visible without reconfiguring
+# anything. This script wraps the tedious parts: obtaining a credential from each
+# provider, and calling the API with it.
+#
+# Commands:
+#   up                    start the environment
+#   down                  stop it and remove volumes
+#   logs [service...]     follow logs
+#   token local           sign in with the seeded admin account, print a session token
+#   tokens local          list the tower's agent tokens
+#   token oauth2 [sub]    mint a token from the mock issuer (default sub: alice)
+#   token oauth2-admin    mint a token carrying the admin role
+#   api local <path>      authenticated GET against the local tower
+#   api oauth2 <path>     authenticated GET against the oauth2 tower
+#   smoke                 exercise both towers end to end and report
+#   ui                    print how to run the admin UI against each tower
+set -euo pipefail
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+REPO_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
+cd "${REPO_ROOT}"
+
+COMPOSE="deploy/dev/docker-compose.yml"
+
+LOCAL_URL="${MOLE_DEV_LOCAL_URL:-http://127.0.0.1:8080}"
+OAUTH2_URL="${MOLE_DEV_OAUTH2_URL:-http://127.0.0.1:8081}"
+ISSUER_URL="${MOLE_DEV_ISSUER_URL:-http://127.0.0.1:9000}"
+ADMIN_USER="${MOLE_DEV_ADMIN_USER:-admin}"
+ADMIN_PASSWORD="${MOLE_DEV_ADMIN_PASSWORD:-admin-dev-password}"
+
+log()  { printf '\n\033[1;34m==> %s\033[0m\n' "$*"; }
+fail() { printf '\033[1;31mFAIL\033[0m %s\n' "$*" >&2; return 1; }
+ok()   { printf '\033[1;32m  ok\033[0m %s\n' "$*"; }
+
+# json extracts a top-level string or number field without requiring jq.
+json() {
+  python3 -c 'import sys,json;d=json.load(sys.stdin);v=d.get(sys.argv[1],"");print(v if not isinstance(v,bool) else str(v).lower())' "$1"
+}
+
+# run_e2ectl dials a tunnel and asserts bytes flow and asserts a byte round trip. It
+# runs inside the compose network so it reaches the tower and the exporting client by
+# service name, exactly as a real consumer would.
+run_e2ectl() {
+  local tunnel="${1}" role="${2:-client}"
+  # A consumer authenticates as the SAME user that exported the tunnel, since a
+  # client's session is what owns what it exports.
+  local token
+  token="$(token_local)" || return 1
+  docker compose -f "${COMPOSE}" run --rm --no-deps \
+    --entrypoint e2ectl \
+    -e MOLE_TOWER_URL="http://tower-local:8080" \
+    -e MOLE_TOKEN="${token}" \
+    -e MOLE_E2E_TUNNEL="${tunnel}" \
+    -e MOLE_E2E_ROLE="${role}" \
+    client-local >/dev/null 2>&1
+}
+
+require_up() {
+  if ! curl -sf -o /dev/null "${LOCAL_URL}/openapi.json" 2>/dev/null; then
+    fail "the local tower is not reachable at ${LOCAL_URL}; run: scripts/dev up"
+  fi
+}
+
+cmd_up() {
+  log "starting the dev environment"
+  docker compose -f "${COMPOSE}" up --build -d
+  log "waiting for both towers"
+  for url in "${LOCAL_URL}" "${OAUTH2_URL}"; do
+    for _ in $(seq 1 60); do
+      curl -sf -o /dev/null "${url}/openapi.json" 2>/dev/null && break
+      sleep 1
+    done
+    curl -sf -o /dev/null "${url}/openapi.json" || fail "tower at ${url} did not become ready"
+    ok "${url} ready"
+  done
+  cat <<EOF
+
+  local  tower : ${LOCAL_URL}   (provider "local",  sign in as ${ADMIN_USER})
+  oauth2 tower : ${OAUTH2_URL}   (provider "oauth2", tokens from ${ISSUER_URL})
+  mock issuer  : ${ISSUER_URL}
+
+  Try:  scripts/dev smoke
+        scripts/dev api local /v1/clients
+        scripts/dev ui
+EOF
+}
+
+cmd_down() {
+  log "stopping the dev environment"
+  docker compose -f "${COMPOSE}" down -v
+}
+
+cmd_logs() { docker compose -f "${COMPOSE}" logs -f "$@"; }
+
+# token_local exchanges the seeded admin password for a session token.
+token_local() {
+  local body
+  body="$(curl -sf -X POST "${LOCAL_URL}/v1/auth/signin" \
+    -H 'Content-Type: application/json' \
+    -d "{\"username\":\"${ADMIN_USER}\",\"password\":\"${ADMIN_PASSWORD}\"}")" \
+    || fail "password sign-in rejected; is the admin account seeded?"
+  printf '%s' "${body}" | json token
+}
+
+# token_oauth2 mints a token from the mock issuer. The client_credentials grant is a
+# fixture convenience: it avoids driving a browser for a scripted test. A real
+# deployment's users would run the PKCE flow instead.
+token_oauth2() {
+  local sub="${1:-alice}" org="${2:-team-a}" roles="${3:-}"
+  local args=(-d grant_type=client_credentials -d client_id=mole-dev
+              -d "sub=${sub}" -d 'scope=openid mole.use' -d "claim_org_id=${org}")
+  if [ -n "${roles}" ]; then args+=(-d "claim_roles=${roles}"); fi
+  curl -sf -X POST "${ISSUER_URL}/token" "${args[@]}" | json access_token
+}
+
+cmd_token() {
+  case "${1:-}" in
+    local)        token_local ;;
+    oauth2)       token_oauth2 "${2:-alice}" ;;
+    oauth2-admin) token_oauth2 "${2:-root}" "team-a" "mole-admin" ;;
+    *) fail "usage: scripts/dev token [local|oauth2 [sub]|oauth2-admin]" ;;
+  esac
+}
+
+cmd_tokens() {
+  case "${1:-local}" in
+    local)
+      docker compose -f "${COMPOSE}" exec -T tower-local \
+        mole-server tokens list --database /data/tower.db
+      ;;
+    *) fail "agent tokens exist only for the local provider" ;;
+  esac
+}
+
+cmd_api() {
+  local which="${1:?usage: scripts/dev api [local|oauth2] <path>}"
+  local path="${2:?usage: scripts/dev api [local|oauth2] <path>}"
+  local url token
+  case "${which}" in
+    local)  url="${LOCAL_URL}";  token="$(token_local)" ;;
+    oauth2) url="${OAUTH2_URL}"; token="$(token_oauth2)" ;;
+    *) fail "unknown tower ${which}" ;;
+  esac
+  curl -sf -H "Authorization: Bearer ${token}" "${url}${path}" | python3 -m json.tool
+}
+
+cmd_smoke() {
+  require_up
+  local failures=0
+
+  log "local provider: password sign-in"
+  local ltoken
+  ltoken="$(token_local)" || return 1
+  [ -n "${ltoken}" ] || fail "no session token returned"
+  ok "signed in as ${ADMIN_USER}"
+
+  log "local provider: principal and reachable resources"
+  local info
+  info="$(curl -sf -H "Authorization: Bearer ${ltoken}" "${LOCAL_URL}/v1/info")"
+  [ "$(printf '%s' "${info}" | json admin)" = "true" ] || fail "seeded account is not an admin"
+  ok "admin principal confirmed"
+
+  # The exporting client registers asynchronously, so poll rather than assume.
+  local tunnels=0
+  for _ in $(seq 1 30); do
+    tunnels="$(curl -sf -H "Authorization: Bearer ${ltoken}" "${LOCAL_URL}/v1/tunnels" \
+      | python3 -c 'import sys,json;print(len(json.load(sys.stdin).get("tunnels") or []))')"
+    [ "${tunnels}" -ge 2 ] && break
+    sleep 1
+  done
+  [ "${tunnels}" -ge 2 ] || fail "expected the client to export 2 tunnels, saw ${tunnels}"
+  ok "${tunnels} tunnels exported (direct + relayed)"
+
+  local clients
+  clients="$(curl -sf -H "Authorization: Bearer ${ltoken}" "${LOCAL_URL}/v1/clients" \
+    | python3 -c 'import sys,json;print(len(json.load(sys.stdin).get("clients") or []))')"
+  [ "${clients}" -ge 1 ] || fail "no clients listed"
+  ok "${clients} client(s) listed"
+
+  local servers
+  servers="$(curl -sf -H "Authorization: Bearer ${ltoken}" "${LOCAL_URL}/v1/servers" \
+    | python3 -c 'import sys,json;print(len(json.load(sys.stdin).get("servers") or []))')"
+  [ "${servers}" -ge 1 ] || fail "no servers listed"
+  ok "${servers} server(s) listed"
+
+  log "local provider: a bad password is rejected"
+  local code
+  code="$(curl -s -o /dev/null -w '%{http_code}' -X POST "${LOCAL_URL}/v1/auth/signin" \
+    -H 'Content-Type: application/json' -d "{\"username\":\"${ADMIN_USER}\",\"password\":\"wrong\"}")"
+  [ "${code}" = "401" ] || fail "wrong password returned ${code}, want 401"
+  ok "rejected with 401"
+
+  # Registering a server is an admin operation: a server carries every owner's
+  # tunnels, so a tenant must not be able to grant itself one.
+  log "local provider: a non-admin cannot register a server"
+  docker compose -f "${COMPOSE}" exec -T tower-local \
+    mole-server users add smoke-tenant --database /data/tower.db \
+    --password 'smoke-tenant-password' >/dev/null 2>&1 || true
+  local ttoken
+  ttoken="$(curl -sf -X POST "${LOCAL_URL}/v1/auth/signin" -H 'Content-Type: application/json' \
+    -d '{"username":"smoke-tenant","password":"smoke-tenant-password"}' | json token)"
+  [ -n "${ttoken}" ] || fail "could not sign in as the tenant account"
+  code="$(curl -s -o /dev/null -w '%{http_code}' -X POST "${LOCAL_URL}/v1/servers" \
+    -H "Authorization: Bearer ${ttoken}" -H 'Content-Type: application/json' \
+    -d '{"name":"rogue-server"}')"
+  [ "${code}" = "403" ] || fail "a tenant registering a server returned ${code}, want 403"
+  ok "rejected with 403"
+
+  log "local provider: agent tokens are listable and hide their values"
+  local tokens_out
+  tokens_out="$(docker compose -f "${COMPOSE}" exec -T tower-local \
+    mole-server tokens list --database /data/tower.db)"
+  printf '%s' "${tokens_out}" | grep -q admin || fail "no admin agent token listed"
+  ok "agent tokens listed"
+
+  log "oauth2 provider: issuer-minted token is accepted"
+  local otoken oinfo
+  otoken="$(token_oauth2 alice team-a)" || return 1
+  oinfo="$(curl -sf -H "Authorization: Bearer ${otoken}" "${OAUTH2_URL}/v1/info")" \
+    || fail "the oauth2 tower rejected a valid token"
+  [ "$(printf '%s' "${oinfo}" | json owner_id)" = "team-a" ] \
+    || fail "owner should come from the org_id claim"
+  [ "$(printf '%s' "${oinfo}" | json admin)" = "false" ] \
+    || fail "a token without the admin role must not be admin"
+  ok "owner resolved from org_id claim, not admin"
+
+  log "oauth2 provider: the admin role grants global reach"
+  local atoken ainfo
+  atoken="$(token_oauth2 root team-a mole-admin)"
+  ainfo="$(curl -sf -H "Authorization: Bearer ${atoken}" "${OAUTH2_URL}/v1/info")"
+  [ "$(printf '%s' "${ainfo}" | json admin)" = "true" ] || fail "admin role was not honoured"
+  ok "admin confirmed"
+
+  log "oauth2 provider: a token missing the required scope is rejected"
+  local noscope
+  noscope="$(curl -sf -X POST "${ISSUER_URL}/token" -d grant_type=client_credentials \
+    -d client_id=mole-dev -d sub=bob -d 'scope=openid' -d claim_org_id=team-b | json access_token)"
+  code="$(curl -s -o /dev/null -w '%{http_code}' -H "Authorization: Bearer ${noscope}" "${OAUTH2_URL}/v1/info")"
+  [ "${code}" = "401" ] || fail "a token without mole.use returned ${code}, want 401"
+  ok "rejected with 401"
+
+  log "oauth2 provider: an unsigned token is rejected"
+  code="$(curl -s -o /dev/null -w '%{http_code}' -H "Authorization: Bearer not.a.jwt" "${OAUTH2_URL}/v1/info")"
+  [ "${code}" = "401" ] || fail "a forged token returned ${code}, want 401"
+  ok "rejected with 401"
+
+  log "cross-provider: a local session token is worthless on the oauth2 tower"
+  code="$(curl -s -o /dev/null -w '%{http_code}' -H "Authorization: Bearer ${ltoken}" "${OAUTH2_URL}/v1/info")"
+  [ "${code}" = "401" ] || fail "the oauth2 tower accepted a local session token (${code})"
+  ok "rejected with 401"
+
+  # A real tunnel is the proof: the echo service publishes no port, so a
+  # successful round trip can only have gone through a brokered mole tunnel.
+  log "tunnel: reach the echo origin through a direct tunnel"
+  run_e2ectl echo client || fail "direct tunnel round trip failed"
+  ok "direct round trip succeeded"
+
+  log "tunnel: reach it through a relayed tunnel (via a server)"
+  run_e2ectl echo-relayed client || fail "relayed tunnel round trip failed"
+  ok "relayed round trip succeeded"
+
+  [ "${failures}" -eq 0 ] && log "all dev checks passed"
+}
+
+cmd_ui() {
+  cat <<EOF
+
+Run the admin UI on the host so it can be edited live:
+
+  cd web && npm install
+
+  # Against the LOCAL tower (username/password sign-in):
+  MOLE_TOWER_URL=${LOCAL_URL} npm run dev
+
+  # Against the OAUTH2 tower. The UI discovers the issuer from /v1/auth/methods,
+  # but the PKCE redirect must also be registered with the issuer; the mock issuer
+  # accepts any redirect_uri, so this works out of the box:
+  MOLE_TOWER_URL=${OAUTH2_URL} \\
+  VITE_OIDC_ISSUER=${ISSUER_URL} \\
+  VITE_OIDC_CLIENT_ID=mole-dev \\
+  VITE_OIDC_SCOPES="openid profile offline_access mole.use" \\
+    npm run dev
+
+Then open http://localhost:5173.
+
+For the local tower sign in as ${ADMIN_USER} / ${ADMIN_PASSWORD}.
+For the oauth2 tower use "Sign in with SSO"; the mock issuer approves without a
+password and returns sub=alice. To get an admin session, paste a token from
+\`scripts/dev token oauth2-admin\` into the token field instead.
+EOF
+}
+
+main() {
+  local cmd="${1:-up}"
+  shift || true
+  case "${cmd}" in
+    up)    cmd_up ;;
+    down)  cmd_down ;;
+    logs)  cmd_logs "$@" ;;
+    token) cmd_token "$@" ;;
+    tokens) cmd_tokens "$@" ;;
+    api)   cmd_api "$@" ;;
+    smoke) cmd_smoke ;;
+    ui)    cmd_ui ;;
+    *)
+      echo "usage: scripts/dev [up|down|logs|token|tokens|api|smoke|ui]" >&2
+      return 2
+      ;;
+  esac
+}
+
+main "$@"

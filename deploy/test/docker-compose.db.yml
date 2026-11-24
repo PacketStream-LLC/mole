@@ -1,0 +1,51 @@
+# Database backends for the migration tests.
+#
+# The tests in internal/database skip unless a DSN is supplied, because requiring a
+# live server for `go test ./...` would put external infrastructure in the way of the
+# default test run. This file supplies them.
+#
+# What these catch that SQLite cannot: MySQL timestamps do not scan without
+# parseTime, which fails as wrong data rather than an error; Postgres enforces types
+# and constraints SQLite quietly tolerates; and index limits differ per engine.
+#
+# Run:
+#   docker compose -f deploy/test/docker-compose.db.yml up -d
+#   MOLE_TEST_POSTGRES_DSN='postgres://mole:mole@127.0.0.1:55432/mole?sslmode=disable' \
+#   MOLE_TEST_MYSQL_DSN='mysql://mole:mole@127.0.0.1:53306/mole' \
+#     go test ./internal/database/ -v
+#   docker compose -f deploy/test/docker-compose.db.yml down -v
+#
+# Credentials are throwaway fixtures for a test database on a loopback-published port.
+name: mole-db-test
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: mole
+      POSTGRES_PASSWORD: mole
+      POSTGRES_DB: mole
+    # Loopback only: a test fixture with fixed credentials must not be reachable off
+    # the host. Non-default ports so this cannot collide with a real local server.
+    ports:
+      - "127.0.0.1:55432:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U mole -d mole"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+  mariadb:
+    image: mariadb:11
+    environment:
+      MARIADB_USER: mole
+      MARIADB_PASSWORD: mole
+      MARIADB_DATABASE: mole
+      MARIADB_ROOT_PASSWORD: root
+    ports:
+      - "127.0.0.1:53306:3306"
+    healthcheck:
+      test: ["CMD", "healthcheck.sh", "--connect", "--innodb_initialized"]
+      interval: 3s
+      timeout: 3s
+      retries: 20

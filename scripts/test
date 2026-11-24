@@ -1,0 +1,190 @@
+#!/usr/bin/env bash
+# scripts/test - local reproduction of the mole CI pipeline.
+#
+# Mirrors .github/workflows/e2e.yml so you can run the same checks locally and
+# CI can share one source of truth. Subcommands:
+#
+#   go       go build, go vet, gofmt check and the in-process race test suite
+#   web      admin UI: regenerate API types, typecheck and build
+#   ui       the embedded-UI build line (-tags embedui): stage assets, build, test
+#   db       schema migrations against real Postgres and MariaDB
+#   e2e      containerized e2e topology (deploy/test/docker-compose.e2e.yml)
+#   http     HTTP proxy e2e topology  (deploy/test/docker-compose.http.yml)
+#   all      every check above, in order (default)
+#
+# Usage:
+#   scripts/test            # same as: scripts/test all
+#   scripts/test go
+#   scripts/test e2e http
+#
+set -euo pipefail
+
+# Resolve the repo root from this script's location so it works from any CWD.
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+REPO_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
+cd "${REPO_ROOT}"
+
+E2E_COMPOSE="deploy/test/docker-compose.e2e.yml"
+HTTP_COMPOSE="deploy/test/docker-compose.http.yml"
+DB_COMPOSE="deploy/test/docker-compose.db.yml"
+
+log() { printf '\n\033[1;34m==> %s\033[0m\n' "$*"; }
+
+# run_go reproduces the unit-e2e CI job build, vet,
+# gofmt and race tests.
+#
+# GOWORK=off is deliberate: these checks cover this module alone, whatever workspace
+# it is checked out in.
+run_go() {
+  log "go build ./..."
+  GOWORK=off go build ./...
+
+  log "go vet ./..."
+  GOWORK=off go vet ./...
+
+  log "gofmt check"
+  unformatted="$(gofmt -l .)"
+  if [ -n "${unformatted}" ]; then
+    echo "These files are not gofmt-clean:"
+    echo "${unformatted}"
+    return 1
+  fi
+
+  log "go test ./... -race -count=1"
+  GOWORK=off go test ./... -race -count=1
+
+}
+
+# run_web checks the admin UI. API types are regenerated first so a drift between
+# the tower's OpenAPI document and the UI's expectations fails here rather than in a
+# browser.
+run_web() {
+  if ! command -v npm >/dev/null 2>&1; then
+    echo "SKIP: npm not found; admin UI not checked"
+    return 0
+  fi
+  log "npm ci (web)"
+  (cd web && npm ci --no-audit --no-fund)
+
+  log "regenerate API types from the tower's OpenAPI document"
+  (cd web && npm run gen:api)
+
+  log "fail if the generated types are stale"
+  if ! git diff --quiet -- web/src/api/schema.d.ts web/openapi.json; then
+    echo "Generated API types are out of date. Run 'npm run gen:api' in web/ and commit."
+    git --no-pager diff --stat -- web/src/api/schema.d.ts web/openapi.json
+    return 1
+  fi
+
+  log "typecheck and build the admin UI"
+  (cd web && npm run build)
+}
+
+# run_ui checks the embedded-UI build line. The tower can serve the admin UI from its
+# own binary via -tags embedui, and that tag is what image builds use, so CI has to
+# compile it: an untested tag is a tag that breaks silently.
+#
+# It stages real assets first, because building against the committed placeholder would
+# only prove the code compiles, not that the assets are embedded and served.
+run_ui() {
+  if ! command -v npm >/dev/null 2>&1; then
+    echo "SKIP: npm not found; embedded-UI line not checked"
+    return 0
+  fi
+  log "stage the admin UI for embedding"
+  scripts/build-ui >/dev/null
+
+  log "go build -tags embedui ./..."
+  GOWORK=off go build -tags embedui ./...
+
+  log "go vet -tags embedui ./..."
+  GOWORK=off go vet -tags embedui ./...
+
+  log "go test -tags embedui ./... -race -count=1"
+  GOWORK=off go test -tags embedui ./... -race -count=1
+}
+
+# run_compose runs a containerized e2e topology and gates on the tester's exit
+# code, always tearing the stack down afterward. Args: <compose-file> <tester>.
+run_compose() {
+  local file="$1" tester="$2"
+  log "compose up: ${file} (gate on ${tester})"
+  local status=0
+  docker compose -f "${file}" up --build \
+    --abort-on-container-exit --exit-code-from "${tester}" || status=$?
+  if [ "${status}" -ne 0 ]; then
+    log "compose failed (${status}); dumping logs"
+    docker compose -f "${file}" logs || true
+  fi
+  docker compose -f "${file}" down -v || true
+  return "${status}"
+}
+
+run_e2e() { run_compose "${E2E_COMPOSE}" "tester"; }
+run_http() { run_compose "${HTTP_COMPOSE}" "http-tester"; }
+
+# run_db checks the schema against the server engines the tower supports. The
+# migration tests skip without a DSN, so this supplies one for each.
+#
+# CI provides the databases as service containers on their default ports; locally
+# there is nothing listening, so this starts the compose fixture and tears it down.
+# The DSNs differ only in port, since the fixture avoids the defaults deliberately to
+# not collide with a real local server.
+run_db() {
+  # Already provided (CI service containers, or an operator pointing at their own).
+  if [ -n "${MOLE_TEST_POSTGRES_DSN:-}" ] || [ -n "${MOLE_TEST_MYSQL_DSN:-}" ]; then
+    log "go test ./internal/database/ (DSNs supplied by the environment)"
+    GOWORK=off go test ./internal/database/ -count=1 -v
+    return
+  fi
+
+  if ! docker compose version >/dev/null 2>&1; then
+    echo "SKIP: docker compose not available; server engines not checked"
+    echo "      (SQLite migrations still run under 'scripts/test go')"
+    return 0
+  fi
+
+  log "compose up: ${DB_COMPOSE}"
+  docker compose -f "${DB_COMPOSE}" up -d --wait
+  local status=0
+  # The databases are up, so a skip here would hide a real failure to connect.
+  MOLE_TEST_POSTGRES_DSN='postgres://mole:mole@127.0.0.1:55432/mole?sslmode=disable' \
+  MOLE_TEST_MYSQL_DSN='mysql://mole:mole@127.0.0.1:53306/mole' \
+  MOLE_TEST_REQUIRE_DB=1 \
+    GOWORK=off go test ./internal/database/ -count=1 -v || status=$?
+  docker compose -f "${DB_COMPOSE}" down -v || true
+  return "${status}"
+}
+
+main() {
+  local targets=("$@")
+  if [ "${#targets[@]}" -eq 0 ]; then
+    targets=("all")
+  fi
+  for target in "${targets[@]}"; do
+    case "${target}" in
+      go) run_go ;;
+      web) run_web ;;
+      ui) run_ui ;;
+      db) run_db ;;
+      e2e) run_e2e ;;
+      http) run_http ;;
+      all)
+        run_go
+        run_web
+        run_ui
+        run_db
+        run_e2e
+        run_http
+        ;;
+      *)
+        echo "unknown target: ${target}" >&2
+        echo "usage: scripts/test [go|web|ui|db|e2e|http|all ...]" >&2
+        return 2
+        ;;
+    esac
+  done
+  log "all requested checks passed"
+}
+
+main "$@"

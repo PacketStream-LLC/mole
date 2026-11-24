@@ -1,0 +1,122 @@
+# Minimum server-side deployment for mole.
+#
+# Brings up the two server-side roles needed for a working deployment; edge
+# clients (which export local services) connect from elsewhere and need no
+# published port of their own.
+#   tower  - control plane (REST + RPC websocket). Owns the database.
+#   server - the data plane, and the ONLY component that listens for tunnel traffic.
+#            Exporting clients dial in and hold their sessions open; consumers dial
+#            in and are bridged onto them. Both directions work from behind NAT
+#            because neither edge ever accepts an inbound connection.
+#
+# Credentials. There are three kinds, and they are not interchangeable:
+#
+#   MOLE_SEED_TOKEN        the initial credential, for an instance with no admin yet.
+#                          It is held in memory and never stored, and it stops working
+#                          the moment an admin exists -- so it can stay in this file
+#                          without remaining a way in. Use it to create the first
+#                          admin, nothing else.
+#   MOLE_ADMIN_PASSWORD    the operator account, for the admin UI and the API. Setting
+#                          it here provisions the instance on first start, which means
+#                          the seed token is never armed at all.
+#   MOLE_SERVER_TOKEN      the SERVER's own credential. Mint one per server, so a
+#                          single server can be revoked without rotating anything else.
+#                          Registering a server requires admin.
+#
+# Set these before starting; the defaults are for local use only:
+#   export MOLE_ADMIN_PASSWORD=$(openssl rand -hex 16)
+#   export MOLE_SEED_TOKEN=$(openssl rand -hex 32)      # only if not seeding an admin
+#
+# Mint the server's token once the tower is up, from the UI or the CLI:
+#   docker compose exec tower mole-server tokens add --admin --label server-1 \
+#     --database /data/mole-tower.db
+#   export MOLE_SERVER_TOKEN=<the printed value>
+#
+# Edge CLIENTS do not use a token at all. A client's credential is its user
+# identity, so it signs in and the resulting session owns its tunnels:
+#   mole login --tower https://tower.example.com
+#
+# Database. SQLite by default, on the ./tower-data volume, which suits a single
+# tower. The engine is inferred from the DSN, so pointing at a server engine needs
+# no other change and no different image:
+#   MOLE_TOWER_DATABASE=postgres://mole:pass@postgres:5432/mole?sslmode=disable
+#   MOLE_TOWER_DATABASE=mysql://mole:pass@mariadb:3306/mole
+# Add the database as a service and make the tower depend_on it. Prefer a server
+# engine when the tower must survive its container or share state across replicas.
+#
+#
+# Run:
+#   docker compose -f deploy/docker-compose.yaml up --build -d
+#
+# Both services use the default image entrypoint (mole-server); the first
+# command arg selects the role (tower or server).
+name: mole
+
+x-image: &image "${MOLE_IMAGE:-ghcr.io/packetstream-llc/mole-server:main}"
+
+services:
+  tower:
+    image: *image
+    restart: unless-stopped
+    command:
+      - "tower"
+      - "--listen"
+      - ":8080"
+      - "--database"
+      - "${MOLE_TOWER_DATABASE:-/data/mole-tower.db}"
+      - "--bootstrap-token"
+      - "${MOLE_SEED_TOKEN:-change-me-seed-token}"
+      # The URL agents and operators reach this tower at. It cannot be discovered
+      # from inside the container: --listen is a bind, and behind a reverse proxy the
+      # scheme, host and port a client uses all belong to the proxy. Unset falls back
+      # to whatever origin the console was loaded from, which is right until this
+      # tower has more than one name.
+      - "--external-url"
+      - "${MOLE_TOWER_EXTERNAL_URL:-http://127.0.0.1:${MOLE_TOWER_PORT:-8080}}"
+    environment:
+      # Seeds the operator account so the API and admin UI are reachable on a fresh
+      # deployment. An existing account is never overwritten. Use
+      # `mole-server users add` beyond first-run setup.
+      MOLE_TOWER_BOOTSTRAP_ADMIN: "${MOLE_ADMIN_USER:-operator}"
+      MOLE_TOWER_BOOTSTRAP_ADMIN_PASSWORD: "${MOLE_ADMIN_PASSWORD:-change-me-admin-password}"
+    ports:
+      - "${MOLE_TOWER_PORT:-8080}:8080"
+    volumes:
+      - ./tower-data:/data
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "-", "http://127.0.0.1:8080/openapi.json"]
+      interval: 5s
+      timeout: 3s
+      retries: 15
+      start_period: 3s
+
+  server:
+    image: *image
+    restart: unless-stopped
+    depends_on:
+      tower:
+        condition: service_healthy
+    environment:
+      MOLE_TOWER_URL: "http://tower:8080"
+      # Must be an ADMIN token: registering a server requires admin, and admin is what
+      # gives the server reach across owners.
+      #
+      # Mint one for this server; do NOT reuse the seed token. The seed token is
+      # retired as soon as an admin exists, so a server relying on it would lose its
+      # credential on the next restart.
+      MOLE_TOKEN: "${MOLE_SERVER_TOKEN:?mint a server token: mole-server tokens add --admin --label server-1}"
+      MOLE_SERVER_NAME: "mesh-server"
+      # Persist the server_id so it reuses its identity across restarts.
+      MOLE_SERVER_STATE_FILE: "/data/mole-server.state.json"
+      # The public IP override is the one value that cannot be discovered from inside
+      # the container: the routable address is not on any local interface. It is a
+      # BARE HOST -- the port comes from the bind below.
+      MOLE_SERVER_WS_LISTEN: ":7100"
+      MOLE_SERVER_PUBLIC_IP_OVERRIDE: "${MOLE_SERVER_PUBLIC_IP_OVERRIDE:-server}"
+    command: ["server"]
+    ports:
+      # The server is what both ends of a tunnel dial, so this port has to be reachable
+      # by them. Exporting clients publish nothing.
+      - "${MOLE_SERVER_PORT:-7100}:7100"
+    volumes:
+      - ./server-data:/data

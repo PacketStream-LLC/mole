@@ -1,0 +1,82 @@
+# Publishes the mole-server image to GitHub Container Registry. The build needs no
+# credentials, so forks and GitHub's own runners can run it.
+name: publish
+
+on:
+  push:
+    branches:
+      - main
+    tags:
+      - "v*"
+  # Pull requests build but never push, so a fork PR cannot publish an image.
+  pull_request:
+  workflow_dispatch:
+
+env:
+  # ghcr.io requires a lowercase path; this is the repository owner in lower case.
+  IMAGE_NAME: ghcr.io/packetstream-llc/mole-server
+
+permissions:
+  contents: read
+
+jobs:
+  publish:
+    name: Build and push mole-server
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      # Required to push to GHCR with the built-in GITHUB_TOKEN.
+      packages: write
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Buildx
+        uses: docker/setup-buildx-action@v3
+
+      # Skipped on pull requests: there is nothing to log into when we are not pushing,
+      # and a fork PR has no write token anyway.
+      - name: Log in to GHCR
+        if: github.event_name != 'pull_request'
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      # An immutable commit-sha tag, a moving
+      # branch pointer, semver tags for releases, and :latest only on the default
+      # branch so a feature branch never becomes everyone's default image.
+      - name: Derive tags and labels
+        id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ${{ env.IMAGE_NAME }}
+          tags: |
+            type=sha,format=long
+            type=sha
+            type=ref,event=branch
+            type=ref,event=pr
+            type=semver,pattern={{version}}
+            type=semver,pattern={{major}}.{{minor}}
+            type=raw,value=latest,enable={{is_default_branch}}
+
+      # --target runtime pins the production stage explicitly. The Dockerfile also
+      # defaults to it, so this is a second safety net: the `e2e` stage ships mockoidc,
+      # which approves every authorization request and must never be published.
+      - name: Build and push
+        id: build
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          target: runtime
+          # amd64 only. The Dockerfile compiles
+          # CGO (sqlite) with no cross-compiler, so an arm64 build would run the
+          # whole toolchain under QEMU emulation and take tens of minutes. Add
+          # linux/arm64 here once a native arm64 runner is available.
+          platforms: linux/amd64
+          push: ${{ github.event_name != 'pull_request' }}
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max

@@ -1,0 +1,10 @@
+{
+  "listen": ":8080",
+  "database": "/data/mole-tower.db",
+  "auth_provider": "local",
+  "bootstrap_token": "replace-with-a-random-secret",
+  "bootstrap_admin": "operator",
+  "bootstrap_admin_password": "replace-with-a-strong-password",
+  "cors_origins": [],
+  "ephemeral": "30m"
+}

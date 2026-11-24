@@ -1,0 +1,209 @@
+# Development environment for driving mole by hand.
+#
+# It brings up TWO towers side by side so the auth providers can be compared without
+# reconfiguring anything:
+#
+#   tower-local   :8080  provider "local"   username/password for clients, admin
+#                                           tokens for servers
+#   tower-oauth2  :8081  provider "oauth2"  bearer tokens from the mock issuer
+#   mockoidc      :9000  test-only OIDC issuer backing tower-oauth2
+#
+# Each tower gets a mesh server, an exporting client and an echo origin, so there is
+# something real to list, reach and delete through the API or the admin UI.
+#
+# Start:
+#   docker compose -f deploy/dev/docker-compose.yml up --build -d
+#
+# The admin UI runs on the host (npm run dev in web/), not in a container, so it can
+# be edited live. Both towers allow its origin via --cors-origin.
+name: mole-dev
+
+x-image: &image
+  build:
+    context: ../..
+    dockerfile: Dockerfile
+    # The e2e stage carries the echo origin and the mock issuer. It is separate from
+    # the production runtime image precisely so those never ship.
+    target: e2e
+  image: mole:dev
+
+services:
+  # --- shared origin -------------------------------------------------------------
+  # A TCP echo service with no published port: it is reachable ONLY through a mole
+  # tunnel, which is what makes a successful round trip meaningful.
+  echo:
+    <<: *image
+    entrypoint: ["echo"]
+    environment:
+      ECHO_LISTEN: ":7000"
+
+  # --- local provider ------------------------------------------------------------
+  tower-local:
+    <<: *image
+    command:
+      - "tower"
+      - "--listen"
+      - ":8080"
+      - "--database"
+      - "/data/tower.db"
+      # An ADMIN token, which is what the server registers with. A real deployment
+      # mints one per server with `mole-server tokens add --admin` and keeps this for
+      # bootstrapping only. Clients do not use it: they sign in as users.
+      - "--bootstrap-token"
+      - "${MOLE_DEV_AGENT_TOKEN:-dev-admin-token}"
+      - "--cors-origin"
+      - "${MOLE_DEV_UI_ORIGIN:-http://localhost:5173}"
+    environment:
+      # Seeds an admin account on first start so the UI is reachable immediately.
+      # An existing account is never overwritten. Fine for a dev box; a real
+      # deployment should use `mole-server users add` instead of a password in a file.
+      MOLE_TOWER_BOOTSTRAP_ADMIN: "${MOLE_DEV_ADMIN_USER:-admin}"
+      MOLE_TOWER_BOOTSTRAP_ADMIN_PASSWORD: "${MOLE_DEV_ADMIN_PASSWORD:-admin-dev-password}"
+    ports:
+      - "${MOLE_DEV_LOCAL_PORT:-8080}:8080"
+    volumes:
+      - local-data:/data
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "-", "http://127.0.0.1:8080/openapi.json"]
+      interval: 2s
+      timeout: 3s
+      retries: 20
+      start_period: 2s
+
+  server-local:
+    <<: *image
+    depends_on:
+      tower-local:
+        condition: service_healthy
+    command: ["server"]
+    # Same reasoning as client-local: recover from a cold-start race rather than
+    # leaving the mesh without a server.
+    restart: unless-stopped
+    environment:
+      MOLE_TOWER_URL: "http://tower-local:8080"
+      # Registering a server requires ADMIN; this is the bootstrap admin token.
+      MOLE_TOKEN: "${MOLE_DEV_AGENT_TOKEN:-dev-admin-token}"
+      MOLE_SERVER_NAME: "mesh-local"
+      MOLE_SERVER_STATE_FILE: "/data/server.state.json"
+      # Bind all interfaces; advertise the name other containers can dial. A
+      # wildcard bind names no routable address, so the advertisement is separate.
+      MOLE_SERVER_WS_LISTEN: ":7100"
+      MOLE_SERVER_PUBLIC_IP_OVERRIDE: "server-local"
+    volumes:
+      - local-server-data:/data
+
+  client-local:
+    <<: *image
+    depends_on:
+      tower-local:
+        condition: service_healthy
+      echo:
+        condition: service_started
+    # A client's credential is its USER identity, so it signs in first and then runs
+    # with the resulting session. That is the real flow, not a shortcut: the tunnels
+    # are owned by whoever logged in.
+    #
+    # The two tunnels are then defined through the TOWER, which is the only place a
+    # tunnel exists. They are arguments here rather than config-file entries because a
+    # client cannot declare a tunnel: it is assigned one.
+    entrypoint: ["sh", "/etc/mole/bootstrap.sh"]
+    command: ["echo=echo:7000=relayed", "echo-p2p=echo:7000=direct"]
+    # The client exits if it cannot reach the tower, which can happen on a cold start
+    # before the network is fully settled. Restarting means a transient failure heals
+    # itself instead of leaving a tunnel permanently offline.
+    restart: unless-stopped
+    environment:
+      # No listen address: the client dials server-local and holds that session open.
+      # Persisting the client id makes a restart re-attach as the SAME client, so it is
+      # assigned its tunnels again instead of coming back as a stranger.
+      MOLE_TOWER_URL: "http://tower-local:8080"
+      MOLE_CLIENT_STATE_FILE: "/data/client.state.json"
+      MOLE_USERNAME: "${MOLE_DEV_ADMIN_USER:-admin}"
+      MOLE_PASSWORD: "${MOLE_DEV_ADMIN_PASSWORD:-admin-dev-password}"
+      # Keep the stored session on the volume so a restart reuses it.
+      XDG_CONFIG_HOME: "/data/config"
+      MOLE_CONFIG: "/etc/mole/client.json"
+    volumes:
+      - local-client-data:/data
+    configs:
+      - source: client_local_cfg
+        target: /etc/mole/client.json
+      - source: client_bootstrap
+        target: /etc/mole/bootstrap.sh
+
+  # --- oauth2 provider -----------------------------------------------------------
+  mockoidc:
+    <<: *image
+    entrypoint: ["mockoidc"]
+    command: ["-listen", ":9000", "-issuer", "${MOLE_DEV_ISSUER:-http://localhost:9000}"]
+    ports:
+      - "${MOLE_DEV_ISSUER_PORT:-9000}:9000"
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "-", "http://127.0.0.1:9000/.well-known/openid-configuration"]
+      interval: 2s
+      timeout: 3s
+      retries: 20
+
+  tower-oauth2:
+    <<: *image
+    depends_on:
+      mockoidc:
+        condition: service_healthy
+    command:
+      - "tower"
+      - "--listen"
+      - ":8080"
+      - "--database"
+      - "/data/tower.db"
+      - "--auth-provider"
+      - "oauth2"
+      - "--cors-origin"
+      - "${MOLE_DEV_UI_ORIGIN:-http://localhost:5173}"
+    environment:
+      # The issuer URL must be reachable from BOTH this container and the browser,
+      # and must match the iss claim in tokens. The compose default assumes
+      # mockoidc's published port is mapped to the same localhost:9000 the browser
+      # uses, and an extra_hosts entry makes that name resolve inside the container.
+      MOLE_OIDC_ISSUER: "${MOLE_DEV_ISSUER:-http://localhost:9000}"
+      MOLE_OIDC_AUDIENCE: "mole"
+      MOLE_OIDC_CLIENT_ID: "mole-dev"
+      # Owner is a tenant claim rather than the subject, which demonstrates shared
+      # ownership: several users can act as the same owner.
+      MOLE_OIDC_OWNER_CLAIM: "org_id"
+      MOLE_OIDC_USER_CLAIM: "sub"
+      MOLE_OIDC_ADMIN_CLAIM: "roles"
+      MOLE_OIDC_ADMIN_VALUE: "mole-admin"
+      MOLE_OIDC_REQUIRED_SCOPE: "mole.use"
+      MOLE_OIDC_SCOPES: "openid profile offline_access mole.use"
+    extra_hosts:
+      # Lets the container resolve the same issuer hostname the browser uses.
+      - "localhost:host-gateway"
+    ports:
+      - "${MOLE_DEV_OAUTH2_PORT:-8081}:8080"
+    volumes:
+      - oauth2-data:/data
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "-", "http://127.0.0.1:8080/openapi.json"]
+      interval: 2s
+      timeout: 3s
+      retries: 20
+      start_period: 2s
+
+configs:
+  # Inline config avoids a bind mount, so the repo stays clean and the topology is
+  # readable in one file. It names no tunnels: those live on the tower, and the
+  # bootstrap below is what asks for them.
+  client_local_cfg:
+    content: |
+      {
+        "tower_url": "http://tower-local:8080",
+        "name": "client-local"
+      }
+  client_bootstrap:
+    file: ../mole-client-bootstrap.sh
+
+volumes:
+  local-data:
+  local-server-data:
+  local-client-data:
+  oauth2-data:

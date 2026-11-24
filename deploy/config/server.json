@@ -1,0 +1,11 @@
+{
+  "tower_url": "http://tower:8080",
+  "token": "replace-with-an-admin-token-from-mole-server-tokens-add",
+  "name": "server-1",
+  "state_file": "/data/mole-server.state.json",
+  "ws_listen": ":7100",
+  "public_ip_override": "server.example.com",
+  "disable_webrtc": true,
+  "ice_servers": [],
+  "export_dir": "/run/mole/server"
+}

@@ -1,0 +1,226 @@
+@import "tailwindcss";
+@import "tw-animate-css";
+@import "shadcn/tailwind.css";
+@import "@fontsource-variable/geist";
+
+@custom-variant dark (&:is(.dark *));
+
+@theme inline {
+    --font-heading: var(--font-sans);
+    --font-sans: 'Geist Variable', sans-serif;
+    /* Status roles. Reachability is the product's core fact, and it does not map onto
+       primary/destructive alone: "connected but advertising no endpoint" is a third
+       state that must not read as either fine or broken. */
+    --color-up: var(--up);
+    --color-up-foreground: var(--up-foreground);
+    --color-up-muted: var(--up-muted);
+    --color-down: var(--down);
+    --color-down-foreground: var(--down-foreground);
+    --color-down-muted: var(--down-muted);
+    --color-warn: var(--warn);
+    --color-warn-foreground: var(--warn-foreground);
+    --color-warn-muted: var(--warn-muted);
+    --color-idle: var(--idle);
+    --color-idle-foreground: var(--idle-foreground);
+    --color-idle-muted: var(--idle-muted);
+    --color-sidebar-ring: var(--sidebar-ring);
+    --color-sidebar-border: var(--sidebar-border);
+    --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
+    --color-sidebar-accent: var(--sidebar-accent);
+    --color-sidebar-primary-foreground: var(--sidebar-primary-foreground);
+    --color-sidebar-primary: var(--sidebar-primary);
+    --color-sidebar-foreground: var(--sidebar-foreground);
+    --color-sidebar: var(--sidebar);
+    --color-chart-5: var(--chart-5);
+    --color-chart-4: var(--chart-4);
+    --color-chart-3: var(--chart-3);
+    --color-chart-2: var(--chart-2);
+    --color-chart-1: var(--chart-1);
+    --color-ring: var(--ring);
+    --color-input: var(--input);
+    --color-border: var(--border);
+    --color-destructive: var(--destructive);
+    --color-accent-foreground: var(--accent-foreground);
+    --color-accent: var(--accent);
+    --color-muted-foreground: var(--muted-foreground);
+    --color-muted: var(--muted);
+    --color-secondary-foreground: var(--secondary-foreground);
+    --color-secondary: var(--secondary);
+    --color-primary-foreground: var(--primary-foreground);
+    --color-primary: var(--primary);
+    --color-popover-foreground: var(--popover-foreground);
+    --color-popover: var(--popover);
+    --color-card-foreground: var(--card-foreground);
+    --color-card: var(--card);
+    --color-foreground: var(--foreground);
+    --color-background: var(--background);
+    --radius-sm: calc(var(--radius) * 0.6);
+    --radius-md: calc(var(--radius) * 0.8);
+    --radius-lg: var(--radius);
+    --radius-xl: calc(var(--radius) * 1.4);
+    --radius-2xl: calc(var(--radius) * 1.8);
+    --radius-3xl: calc(var(--radius) * 2.2);
+    --radius-4xl: calc(var(--radius) * 2.6);
+    /* reUI semantic roles. These extend the shadcn tokens with the state colours reUI's
+       Badge and Alert variants expect (success/info/warning/invert/focus). They are
+       aliased to the console's own status hues below, so the whole surface -- glyph
+       Status, reUI badges, reUI alerts -- speaks one colour language. */
+    --color-invert-foreground: var(--invert-foreground);
+    --color-invert: var(--invert);
+    --color-focus-foreground: var(--focus-foreground);
+    --color-focus: var(--focus);
+    --color-warning-foreground: var(--warning-foreground);
+    --color-warning: var(--warning);
+    --color-info-foreground: var(--info-foreground);
+    --color-info: var(--info);
+    --color-success-foreground: var(--success-foreground);
+    --color-success: var(--success);
+    --color-destructive-foreground: var(--destructive-foreground);
+}
+
+:root {
+    --background: oklch(1 0 0);
+    --foreground: oklch(0.145 0 0);
+    --card: oklch(1 0 0);
+    --card-foreground: oklch(0.145 0 0);
+    --popover: oklch(1 0 0);
+    --popover-foreground: oklch(0.145 0 0);
+    --primary: oklch(0.205 0 0);
+    --primary-foreground: oklch(0.985 0 0);
+    --secondary: oklch(0.97 0 0);
+    --secondary-foreground: oklch(0.205 0 0);
+    --muted: oklch(0.97 0 0);
+    --muted-foreground: oklch(0.556 0 0);
+    --accent: oklch(0.97 0 0);
+    --accent-foreground: oklch(0.205 0 0);
+    --destructive: oklch(0.577 0.245 27.325);
+    --border: oklch(0.922 0 0);
+    --input: oklch(0.922 0 0);
+    --ring: oklch(0.708 0 0);
+    --chart-1: oklch(0.87 0 0);
+    --chart-2: oklch(0.556 0 0);
+    --chart-3: oklch(0.439 0 0);
+    --chart-4: oklch(0.371 0 0);
+    --chart-5: oklch(0.269 0 0);
+    --radius: 0.625rem;
+
+    /* Ported from the console's previous palette, kept dark enough to pass contrast
+       against their own wash. Colour only ever agrees with a glyph shape; it never
+       carries the meaning alone. */
+    --up: oklch(0.5 0.113 158.3);
+    --up-foreground: oklch(0.985 0 0);
+    --up-muted: oklch(0.962 0.024 158.3);
+    --down: oklch(0.505 0.191 26.5);
+    --down-foreground: oklch(0.985 0 0);
+    --down-muted: oklch(0.962 0.019 26.5);
+    --warn: oklch(0.484 0.116 62.1);
+    --warn-foreground: oklch(0.985 0 0);
+    --warn-muted: oklch(0.966 0.03 84.6);
+    --idle: oklch(0.487 0.017 264.4);
+    --idle-foreground: oklch(0.985 0 0);
+    --idle-muted: oklch(0.947 0.005 264.4);
+
+    --sidebar: oklch(0.985 0 0);
+    --sidebar-foreground: oklch(0.145 0 0);
+    --sidebar-primary: oklch(0.205 0 0);
+    --sidebar-primary-foreground: oklch(0.985 0 0);
+    --sidebar-accent: oklch(0.97 0 0);
+    --sidebar-accent-foreground: oklch(0.205 0 0);
+    --sidebar-border: oklch(0.922 0 0);
+    --sidebar-ring: oklch(0.708 0 0);
+
+    /* reUI state hues aliased onto the console's status palette. success/warning/
+       destructive reuse the same up/warn/down that the glyph Status draws with, so a
+       reUI Badge and a glyph never disagree on what "healthy" is coloured. info and
+       focus add a blue the console lacked; invert is the high-contrast neutral chip. */
+    --success: var(--up);
+    --success-foreground: var(--up);
+    --warning: var(--warn);
+    --warning-foreground: var(--warn);
+    --destructive-foreground: var(--down);
+    --info: oklch(0.52 0.13 256);
+    --info-foreground: oklch(0.52 0.13 256);
+    --focus: oklch(0.52 0.13 256);
+    --focus-foreground: oklch(0.985 0 0);
+    --invert: oklch(0.205 0 0);
+    --invert-foreground: oklch(0.985 0 0);
+}
+
+.dark {
+    --background: oklch(0.145 0 0);
+    --foreground: oklch(0.985 0 0);
+    --card: oklch(0.205 0 0);
+    --card-foreground: oklch(0.985 0 0);
+    --popover: oklch(0.205 0 0);
+    --popover-foreground: oklch(0.985 0 0);
+    --primary: oklch(0.922 0 0);
+    --primary-foreground: oklch(0.205 0 0);
+    --secondary: oklch(0.269 0 0);
+    --secondary-foreground: oklch(0.985 0 0);
+    --muted: oklch(0.269 0 0);
+    --muted-foreground: oklch(0.708 0 0);
+    --accent: oklch(0.269 0 0);
+    --accent-foreground: oklch(0.985 0 0);
+    --destructive: oklch(0.704 0.191 22.216);
+    --border: oklch(1 0 0 / 10%);
+    --input: oklch(1 0 0 / 15%);
+    --ring: oklch(0.556 0 0);
+    --chart-1: oklch(0.87 0 0);
+    --chart-2: oklch(0.556 0 0);
+    --chart-3: oklch(0.439 0 0);
+    --chart-4: oklch(0.371 0 0);
+    --chart-5: oklch(0.269 0 0);
+
+    /* Dark inverts the relationship: the tone becomes the light element on a dark
+       wash, so each is lifted for contrast rather than reused from light. */
+    --up: oklch(0.792 0.155 160.5);
+    --up-foreground: oklch(0.16 0.03 160.5);
+    --up-muted: oklch(0.268 0.045 160.5);
+    --down: oklch(0.769 0.114 21.4);
+    --down-foreground: oklch(0.18 0.04 21.4);
+    --down-muted: oklch(0.29 0.06 21.4);
+    --warn: oklch(0.798 0.109 76.9);
+    --warn-foreground: oklch(0.19 0.035 76.9);
+    --warn-muted: oklch(0.28 0.048 76.9);
+    --idle: oklch(0.688 0.019 264.4);
+    --idle-foreground: oklch(0.18 0.01 264.4);
+    --idle-muted: oklch(0.276 0.011 264.4);
+
+    --sidebar: oklch(0.205 0 0);
+    --sidebar-foreground: oklch(0.985 0 0);
+    --sidebar-primary: oklch(0.488 0.243 264.376);
+    --sidebar-primary-foreground: oklch(0.985 0 0);
+    --sidebar-accent: oklch(0.269 0 0);
+    --sidebar-accent-foreground: oklch(0.985 0 0);
+    --sidebar-border: oklch(1 0 0 / 10%);
+    --sidebar-ring: oklch(0.556 0 0);
+
+    /* Dark lifts each state hue the same way the glyph palette above does, so a reUI
+       -light Badge shows a bright tone on a dark tint rather than a muddy one. */
+    --success: var(--up);
+    --success-foreground: var(--up);
+    --warning: var(--warn);
+    --warning-foreground: var(--warn);
+    --destructive-foreground: var(--down);
+    --info: oklch(0.72 0.12 254);
+    --info-foreground: oklch(0.72 0.12 254);
+    --focus: oklch(0.72 0.12 254);
+    --focus-foreground: oklch(0.16 0.03 254);
+    --invert: oklch(0.922 0 0);
+    --invert-foreground: oklch(0.205 0 0);
+}
+
+@layer base {
+  * {
+    @apply border-border outline-ring/50;
+    }
+  body {
+    @apply bg-background text-foreground;
+    }
+  html {
+    @apply font-sans;
+    /* Counts and ids sit in columns that must line up: a column of digits that
+       jitters between rows is a column you cannot scan. */
+    font-variant-numeric: tabular-nums;
+    }
+}
