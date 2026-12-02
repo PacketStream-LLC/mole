@@ -93,6 +93,36 @@ func (s *sessionStore) save(creds sessionCredentials) error {
 	return nil
 }
 
+// lock serializes refreshing across mole processes sharing this login -- a daemon and
+// the commands run beside it. The issuer rotates the refresh token on every refresh, so
+// two processes refreshing from the same one would present a spent token, which an
+// issuer takes as theft and answers by revoking the whole login.
+//
+// It is an O_EXCL lock file rather than flock so it works the same on Windows. A lock
+// older than any refresh takes was left by a process that died holding it.
+func (s *sessionStore) lock() (func(), error) {
+	path := s.path + ".lock"
+	deadline := time.Now().Add(15 * time.Second)
+	for {
+		f, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+		if err == nil {
+			_ = f.Close()
+			return func() { _ = os.Remove(path) }, nil
+		}
+		if !os.IsExist(err) {
+			return nil, fmt.Errorf("lock credentials: %w", err)
+		}
+		if st, err := os.Stat(path); err == nil && time.Since(st.ModTime()) > 30*time.Second {
+			_ = os.Remove(path)
+			continue
+		}
+		if time.Now().After(deadline) {
+			return nil, fmt.Errorf("another mole process is still refreshing the login (remove %s if none is)", path)
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+}
+
 func (s *sessionStore) clear() error {
 	if err := os.Remove(s.path); err != nil && !os.IsNotExist(err) {
 		return fmt.Errorf("remove credentials: %w", err)
@@ -106,7 +136,6 @@ type session struct {
 	store *sessionStore
 	mu    sync.Mutex
 	creds sessionCredentials
-	src   oauth2.TokenSource
 }
 
 // loadSession returns the stored login for towerURL, or nil. A login for a different
@@ -146,37 +175,54 @@ func (s *session) headers() map[string]string {
 func (s *session) token() (string, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	c := s.creds
-	if c.RefreshToken == "" || c.Issuer == "" || c.ClientID == "" {
-		return c.Token, nil
+	if s.creds.RefreshToken == "" || s.creds.Issuer == "" || s.creds.ClientID == "" || fresh(s.creds) {
+		return s.creds.Token, nil
 	}
-	if s.src == nil {
-		src, err := oidc.Config{Issuer: c.Issuer, ClientID: c.ClientID}.RefreshSource(context.Background(), &oauth2.Token{
-			AccessToken:  c.Token,
-			TokenType:    "Bearer",
-			RefreshToken: c.RefreshToken,
-			Expiry:       c.Expiry,
-		})
-		if err != nil {
-			return "", fmt.Errorf("refresh the stored login: %w", err)
+
+	unlock, err := s.store.lock()
+	if err != nil {
+		return "", err
+	}
+	defer unlock()
+	// Another process may have refreshed since this one loaded the login. Its refresh
+	// token is the live one; presenting ours again would get the login revoked.
+	if disk, err := s.store.load(); err == nil && disk != nil && disk.RefreshToken != "" &&
+		sameTower(disk.TowerURL, s.creds.TowerURL) {
+		s.creds = *disk
+		if fresh(s.creds) {
+			return s.creds.Token, nil
 		}
-		s.src = src
 	}
-	tok, err := s.src.Token()
+
+	c := s.creds
+	src, err := oidc.Config{Issuer: c.Issuer, ClientID: c.ClientID}.RefreshSource(context.Background(), &oauth2.Token{
+		AccessToken:  c.Token,
+		TokenType:    "Bearer",
+		RefreshToken: c.RefreshToken,
+		Expiry:       c.Expiry,
+	})
+	if err != nil {
+		return "", fmt.Errorf("refresh the stored login: %w", err)
+	}
+	tok, err := src.Token()
 	if err != nil {
 		return "", fmt.Errorf("refresh the stored login (run `login` again): %w", err)
 	}
-	if tok.AccessToken != c.Token {
-		s.creds.Token = tok.AccessToken
-		s.creds.Expiry = tok.Expiry
-		if tok.RefreshToken != "" {
-			s.creds.RefreshToken = tok.RefreshToken
-		}
-		// Best effort: a token that could not be saved still works for this process,
-		// and the next one refreshes again from the refresh token it has.
-		_ = s.store.save(s.creds)
+	s.creds.Token = tok.AccessToken
+	s.creds.Expiry = tok.Expiry
+	if tok.RefreshToken != "" {
+		s.creds.RefreshToken = tok.RefreshToken
 	}
-	return tok.AccessToken, nil
+	// Saved under the lock, so the next process starts from this refresh token. A
+	// failed save still leaves this process working.
+	_ = s.store.save(s.creds)
+	return s.creds.Token, nil
+}
+
+// fresh reports whether a stored access token has life left in it. A token without an
+// expiry never expires, as oauth2 treats it.
+func fresh(c sessionCredentials) bool {
+	return c.Expiry.IsZero() || time.Until(c.Expiry) > 30*time.Second
 }
 
 // storedSessionTower returns the tower a stored login is for, or empty.

@@ -2,10 +2,12 @@ package cli
 
 import (
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -100,6 +102,77 @@ func TestSessionRefreshesAnExpiredLogin(t *testing.T) {
 	}
 	if saved.Token != "fresh-token" || saved.RefreshToken != "next-refresh" {
 		t.Fatalf("saved %+v, want the refreshed tokens", *saved)
+	}
+}
+
+// Two processes sharing a login -- a daemon and a command run beside it -- must not
+// both refresh from the same refresh token. The issuer rotates it on every refresh and
+// treats a spent one as theft, revoking the whole login; that is what logged a running
+// daemon out. The second process adopts the first one's refresh instead.
+func TestSessionsSharingALoginRefreshOnce(t *testing.T) {
+	isolateCredentials(t)
+	var issuer *httptest.Server
+	var mu sync.Mutex
+	spent := map[string]bool{}
+	reused := false
+	issued := 0
+	issuer = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/.well-known/openid-configuration":
+			_ = json.NewEncoder(w).Encode(map[string]string{
+				"issuer": issuer.URL, "authorization_endpoint": issuer.URL + "/auth", "token_endpoint": issuer.URL + "/token",
+			})
+		case "/token":
+			_ = r.ParseForm()
+			mu.Lock()
+			defer mu.Unlock()
+			rt := r.Form.Get("refresh_token")
+			if spent[rt] {
+				reused = true
+				w.WriteHeader(http.StatusBadRequest)
+				_ = json.NewEncoder(w).Encode(map[string]string{"error": "invalid_grant"})
+				return
+			}
+			spent[rt] = true
+			issued++
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"access_token": fmt.Sprintf("access-%d", issued), "token_type": "Bearer",
+				"refresh_token": fmt.Sprintf("refresh-%d", issued), "expires_in": 3600,
+			})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer issuer.Close()
+
+	store, err := newSessionStore()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.save(sessionCredentials{
+		TowerURL: "http://tower-a", Token: "stale", RefreshToken: "refresh-0",
+		Expiry: time.Now().Add(-time.Minute), Issuer: issuer.URL, ClientID: "mole-client",
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Both load the same expired login before either refreshes, as a daemon and a
+	// command started beside it do.
+	daemon, command := loadSession("http://tower-a"), loadSession("http://tower-a")
+	first, err := command.token()
+	if err != nil {
+		t.Fatalf("command refresh: %v", err)
+	}
+	second, err := daemon.token()
+	if err != nil {
+		t.Fatalf("daemon refresh after the command's: %v", err)
+	}
+	if reused {
+		t.Fatal("a spent refresh token was presented again; a real issuer revokes the login for that")
+	}
+	if first != second || issued != 1 {
+		t.Fatalf("got %q and %q after %d refreshes, want one refresh both share", first, second, issued)
 	}
 }
 
