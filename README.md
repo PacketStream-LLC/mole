@@ -30,6 +30,23 @@ Read the header of [docker-compose.public.yaml](docker-compose.public.yaml) for 
 settings it takes. [deploy/dev](deploy/dev/README.md) runs a local environment with
 both bundled auth providers side by side.
 
+## Install
+
+- **Client:** download `mole-<os>-<arch>` from the
+  [releases](https://github.com/PacketStream-LLC/mole/releases) and check it against
+  `SHA256SUMS`, or `go install github.com/PacketStream-LLC/mole/cmd/mole@latest`.
+- **Tower and server:** `ghcr.io/packetstream-llc/mole-server`, tagged with the release
+  version (`0.1.0`, `0.1`), `latest`, `main` and the commit sha.
+
+## Releasing
+
+Push a `v*` tag. `release.yml` attaches the client binaries to a GitHub Release, and
+`publish.yml` pushes the matching image:
+
+```sh
+git tag -a v0.1.0 -m v0.1.0 && git push origin v0.1.0
+```
+
 ## Build
 
 ```sh

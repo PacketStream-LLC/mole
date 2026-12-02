@@ -14,11 +14,27 @@ import (
 	"fmt"
 	"os"
 	"os/signal"
+	"runtime/debug"
 	"syscall"
 
 	"github.com/PacketStream-LLC/mole/internal/logs"
 	"github.com/spf13/cobra"
 )
+
+// Version is the release this binary was built from, set at link time with
+// -ldflags "-X github.com/PacketStream-LLC/mole/pkg/cli.Version=v1.2.3".
+var Version = "dev"
+
+// version is what --version prints: the linked Version, else the module version
+// `go install ...@v1.2.3` records.
+func version() string {
+	if Version == "dev" {
+		if bi, ok := debug.ReadBuildInfo(); ok && bi.Main.Version != "" && bi.Main.Version != "(devel)" {
+			return bi.Main.Version
+		}
+	}
+	return Version
+}
 
 // ExecuteClient runs the `mole` client binary.
 //
@@ -29,6 +45,7 @@ func ExecuteClient() error {
 	root := newClientCmd()
 	root.Use = "mole"
 	root.Short = "mole edge client: export local services and/or consume tunnels"
+	root.Version = version()
 	root.SilenceUsage = true
 	// main() reports the error, so cobra must not: otherwise every failure prints
 	// twice, once here and once there.
@@ -60,6 +77,7 @@ func ExecuteServer() error {
 	root := &cobra.Command{
 		Use:          "mole-server",
 		Short:        "mole server-side roles: control-plane tower and server",
+		Version:      version(),
 		SilenceUsage: true,
 		// main() reports the error, so cobra must not print it as well.
 		SilenceErrors: true,

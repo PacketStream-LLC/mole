@@ -57,11 +57,13 @@ COPY --from=webui /web/dist/ ./pkg/tower/webui/dist/
 # embedui is added to every image build: the UI was built in the webui stage above
 # and staged into the embed directory, so a container tower serves the admin UI from
 # its own binary on the same origin as the API (no CORS, no separate web server).
+ARG VERSION=dev
+ENV VERSION_LDFLAGS="-X github.com/PacketStream-LLC/mole/pkg/cli.Version=${VERSION}"
 RUN --mount=type=cache,target=/go/pkg/mod \
     --mount=type=cache,target=/root/.cache/go-build \
     set -eu; \
     for pkg in mole mole-server; do \
-      go build -trimpath -tags embedui -o "/out/${pkg}" "./cmd/${pkg}"; \
+      go build -trimpath -tags embedui -ldflags "${VERSION_LDFLAGS}" -o "/out/${pkg}" "./cmd/${pkg}"; \
     done; \
     for pkg in echo e2ectl httporigin httpcheck mockoidc; do \
       go build -trimpath -o "/out/${pkg}" "./test/${pkg}"; \
@@ -79,7 +81,7 @@ RUN --mount=type=cache,target=/go/pkg/mod \
       suffix=""; \
       if [ "${goos}" = windows ]; then suffix=".exe"; fi; \
       CGO_ENABLED=0 GOOS="${goos}" GOARCH="${goarch}" \
-        go build -trimpath \
+        go build -trimpath -ldflags "${VERSION_LDFLAGS}" \
         -o "/client-artifacts/${CLIENT_BINARY_NAME}-${goos}-${goarch}${suffix}" ./cmd/mole; \
     done; \
     cd /client-artifacts; \

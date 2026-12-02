@@ -1,0 +1,48 @@
+# Cuts a GitHub Release for a v* tag: the client binaries for every platform plus
+# SHA256SUMS. The matching mole-server image is pushed by publish.yml on the same tag.
+#
+#   git tag -a v0.1.0 -m v0.1.0 && git push origin v0.1.0
+name: release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: read
+
+jobs:
+  release:
+    name: Build client binaries and publish the release
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Buildx
+        uses: docker/setup-buildx-action@v3
+
+      # The same Dockerfile stage the image build uses, so the release binaries come
+      # from the pinned toolchain rather than whatever Go the runner has.
+      - name: Build client binaries
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          target: client-artifacts
+          build-args: |
+            VERSION=${{ github.ref_name }}
+          outputs: type=local,dest=dist
+          cache-from: type=gha
+
+      # A tag with a pre-release suffix (v1.0.0-rc.1) is published as a pre-release.
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          prerelease=""
+          case "$TAG" in *-*) prerelease="--prerelease" ;; esac
+          gh release create "$TAG" dist/* --verify-tag --generate-notes --title "$TAG" $prerelease

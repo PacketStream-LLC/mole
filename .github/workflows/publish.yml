@@ -75,6 +75,8 @@ jobs:
           # whole toolchain under QEMU emulation and take tens of minutes. Add
           # linux/arm64 here once a native arm64 runner is available.
           platforms: linux/amd64
+          build-args: |
+            VERSION=${{ github.ref_type == 'tag' && github.ref_name || github.sha }}
           push: ${{ github.event_name != 'pull_request' }}
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}

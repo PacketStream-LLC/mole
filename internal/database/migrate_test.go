@@ -106,6 +106,11 @@ func assertSchemaUsable(t *testing.T, db *gorm.DB) {
 		t.Fatalf("AutoMigrate (second run): %v", err)
 	}
 
+	// The tunnel's client must exist first: Postgres and MySQL enforce the foreign key,
+	// SQLite does not.
+	if err := db.Create(&model.Client{ID: "cli-1", OwnerID: "o", Name: "cli"}).Error; err != nil {
+		t.Fatalf("create client: %v", err)
+	}
 	want := model.Tunnel{ID: "tun-1", ClientID: "cli-1", Name: "web", Target: "127.0.0.1:80", Mode: "relayed"}
 	if err := db.Create(&want).Error; err != nil {
 		t.Fatalf("create tunnel: %v", err)
