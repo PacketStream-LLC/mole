@@ -19,6 +19,7 @@ import (
 
 	"github.com/PacketStream-LLC/mole/internal/protocol"
 	"github.com/PacketStream-LLC/mole/pkg/config"
+	"github.com/PacketStream-LLC/mole/pkg/molesdk"
 )
 
 // clientCount reports how many clients the tower holds.
@@ -166,4 +167,36 @@ func TestDeletingAServerStopsIt(t *testing.T) {
 		t.Fatal("the server kept running after the tower deleted it, so it is serving an " +
 			"identity the tower no longer knows")
 	}
+}
+
+// A short-lived SDK connection (what `mole list` and `mole connect` use) is ephemeral:
+// it outlives several leases by renewing them, and leaves no row once closed.
+func TestEphemeralSDKClientRenewsAndRemovesItself(t *testing.T) {
+	t.Parallel()
+	const token = "test-token"
+	const lease = 300 * time.Millisecond
+	towerURL := startTower(t, config.TowerConfig{BootstrapToken: token, Ephemeral: config.Duration(lease)})
+	ctx := context.Background()
+
+	c, err := molesdk.Connect(ctx, molesdk.Options{TowerURL: towerURL, Token: token, Ephemeral: true})
+	if err != nil {
+		t.Fatalf("connect: %v", err)
+	}
+	time.Sleep(4 * lease)
+	select {
+	case <-c.Closed():
+		t.Fatal("ephemeral client was reaped: its lease was not renewed")
+	default:
+	}
+	if _, err := c.ListTunnels(ctx, ""); err != nil {
+		t.Fatalf("list tunnels after several leases: %v", err)
+	}
+	list, _ := apiGet[protocol.ListClientsResponse](t, ctx, towerURL, token, "/v1/clients")
+	if len(list.Clients) != 1 || !list.Clients[0].Ephemeral {
+		t.Fatalf("tower holds %+v while connected, want one ephemeral client", list.Clients)
+	}
+
+	_ = c.Close()
+	waitFor(t, func() bool { return clientCount(t, ctx, towerURL, token) == 0 },
+		"the closed ephemeral client to remove itself")
 }

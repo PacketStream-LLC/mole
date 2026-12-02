@@ -15,6 +15,7 @@ import (
 	"context"
 	"net"
 	"net/netip"
+	"time"
 
 	"github.com/PacketStream-LLC/mole/internal/agent"
 	"github.com/PacketStream-LLC/mole/internal/protocol"
@@ -39,11 +40,15 @@ const (
 var ErrUnsupportedProtocol = towerclient.ErrUnsupportedProtocol
 
 type Options struct {
-	TowerURL       string
-	Token          string
-	Authorize      auth.AuthorizeHook
-	Name           string
-	StateFile      string
+	TowerURL  string
+	Token     string
+	Authorize auth.AuthorizeHook
+	Name      string
+	StateFile string
+	// Ephemeral registers a consume-only client that exists only while connected:
+	// it renews its lease while open and removes itself on Close, and the tower reaps
+	// it if the process dies first. StateFile is ignored.
+	Ephemeral      bool
 	Role           Role
 	DialTransports []string
 	ICEServers     []string
@@ -57,7 +62,8 @@ type Tunnel struct {
 }
 
 type Client struct {
-	agent *agent.Agent
+	agent     *agent.Agent
+	ephemeral bool
 }
 
 func Connect(ctx context.Context, opts Options) (*Client, error) {
@@ -71,6 +77,7 @@ func Connect(ctx context.Context, opts Options) (*Client, error) {
 		Role:       protocol.Role(opts.Role),
 		Name:       opts.Name,
 		StateFile:  opts.StateFile,
+		Ephemeral:  opts.Ephemeral,
 		ICEServers: opts.ICEServers,
 	})
 	if err != nil {
@@ -79,7 +86,7 @@ func Connect(ctx context.Context, opts Options) (*Client, error) {
 	if err := a.Open(ctx, towerclient.HelloInfo{Transports: opts.DialTransports}, nil); err != nil {
 		return nil, err
 	}
-	return &Client{agent: a}, nil
+	return &Client{agent: a, ephemeral: opts.Ephemeral}, nil
 }
 
 func (c *Client) ID() string { return c.agent.ID() }
@@ -137,7 +144,17 @@ func (c *Client) Export(ctx context.Context, tunnelID string, ln net.Listener) *
 	return &Exporter{inner: c.agent.Export(ctx, tunnelID, ln)}
 }
 
-func (c *Client) Close() error { return c.agent.Close() }
+// Close disconnects. An ephemeral client also removes its own row, best effort: if
+// that fails the tower reaps it when the lease lapses.
+func (c *Client) Close() error {
+	err := c.agent.Close()
+	if c.ephemeral && c.agent.ID() != "" {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		_ = c.agent.REST().DeleteClient(ctx, c.agent.ID())
+	}
+	return err
+}
 
 type Exporter struct {
 	inner *agent.Exporter

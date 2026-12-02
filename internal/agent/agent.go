@@ -9,6 +9,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/PacketStream-LLC/mole/internal/logs"
 	"github.com/PacketStream-LLC/mole/internal/protocol"
 	"github.com/PacketStream-LLC/mole/internal/towerclient"
 	"github.com/PacketStream-LLC/mole/internal/transport"
@@ -60,6 +61,8 @@ type Agent struct {
 	brokers    *brokerCache
 	id         string
 	assignment []protocol.TunnelAssignment
+	// lease is an ephemeral client's renewal schedule; nil for everyone else.
+	lease *protocol.Lease
 }
 
 func Register(ctx context.Context, cfg Config) (*Agent, error) {
@@ -118,12 +121,15 @@ func (a *Agent) registerAs(ctx context.Context, id string) error {
 		a.id = resp.ID
 		return nil
 	}
-	resp, err := a.rest.RegisterClient(ctx, protocol.RegisterClientRequest{ID: id, Name: a.cfg.Name})
+	resp, err := a.rest.RegisterClient(ctx, protocol.RegisterClientRequest{
+		ID: id, Name: a.cfg.Name, Ephemeral: a.cfg.Ephemeral,
+	})
 	if err != nil {
 		return err
 	}
 	a.id = resp.ID
 	a.assignment = resp.Tunnels
+	a.lease = resp.Lease
 	return nil
 }
 
@@ -140,7 +146,36 @@ func (a *Agent) Open(ctx context.Context, hello towerclient.HelloInfo, handlers 
 	a.hello, a.handlers = hello, handlers
 	a.rpcMu.Unlock()
 	a.signaler.Attach(rpc)
+	if a.lease != nil && a.lease.RenewAfterSeconds > 0 {
+		go a.renewLease(rpc, a.lease.RenewAfterSeconds)
+	}
 	return nil
+}
+
+// renewLease keeps an ephemeral client's lease alive for as long as this channel is
+// open; without it the tower reaps the client mid-use once the lease lapses. It ends
+// with the channel, and a reconnect starts a new one.
+func (a *Agent) renewLease(rpc *towerclient.RPC, after float64) {
+	for {
+		select {
+		case <-rpc.Closed():
+			return
+		case <-time.After(time.Duration(after * float64(time.Second))):
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		env, err := rpc.Request(ctx, protocol.MsgRenew, struct{}{})
+		cancel()
+		if err != nil {
+			// The tower reaps a lease it stopped hearing about, and that drops this
+			// channel, so there is nothing to do here but say so.
+			logs.Warnf("could not renew this ephemeral client's lease: %v", err)
+			continue
+		}
+		var renewed protocol.RenewedPayload
+		if json.Unmarshal(env.Payload, &renewed) == nil && renewed.Lease.RenewAfterSeconds > 0 {
+			after = renewed.Lease.RenewAfterSeconds
+		}
+	}
 }
 
 // Reconnect reopens a dropped RPC channel under the same identity, retrying with

@@ -197,10 +197,15 @@ func clientFlags(cmd *cobra.Command) func() (config.ClientConfig, error) {
 //
 // The daemon's own consuming, which does need a listener to outlive a command, is the
 // export directory -- see internal/client/export.go.
+// connect signs in for one short-lived command (list, export, connect). It is
+// ephemeral: a permanent identity per run would leave a client row behind every time,
+// and reusing the daemon's would displace the running daemon.
 func connect(ctx context.Context, cfg config.ClientConfig) (*molesdk.Client, error) {
 	return molesdk.Connect(ctx, molesdk.Options{
 		TowerURL:  cfg.TowerURL,
 		Authorize: clientAuthorizer(cfg),
+		Name:      cfg.Name,
+		Ephemeral: true,
 	})
 }
 
