@@ -146,10 +146,36 @@ func (a *Agent) Open(ctx context.Context, hello towerclient.HelloInfo, handlers 
 	a.hello, a.handlers = hello, handlers
 	a.rpcMu.Unlock()
 	a.signaler.Attach(rpc)
+	go keepAlive(rpc)
 	if a.lease != nil && a.lease.RenewAfterSeconds > 0 {
 		go a.renewLease(rpc, a.lease.RenewAfterSeconds)
 	}
 	return nil
+}
+
+// KeepaliveInterval is how often an open RPC channel is pinged. Proxies in front of a
+// tower (Cloudflare, an ingress) cut a WebSocket that is idle for about a minute, and an
+// agent with nothing to say is idle; a var so tests can shorten it.
+var KeepaliveInterval = 20 * time.Second
+
+// keepAlive pings the tower until the channel closes. A ping that goes unanswered means
+// the channel is dead without having noticed, so it is closed, which hands it to the
+// caller's reconnect at once instead of after the next write fails.
+func keepAlive(rpc *towerclient.RPC) {
+	t := time.NewTicker(KeepaliveInterval)
+	defer t.Stop()
+	for {
+		select {
+		case <-rpc.Closed():
+			return
+		case <-t.C:
+		}
+		if err := rpc.Ping(context.Background()); err != nil {
+			logs.Debugf("tower did not answer a keepalive, dropping the channel: %v", err)
+			_ = rpc.Close()
+			return
+		}
+	}
 }
 
 // renewLease keeps an ephemeral client's lease alive for as long as this channel is
