@@ -339,29 +339,34 @@ func newClientConnectCmd() *cobra.Command {
 		}
 		defer conn.Close()
 
-		// Pipe stdin->conn and conn->stdout; exit when either side closes. We
-		// return on the first completed copy rather than waiting for both,
-		// since a blocking read on os.Stdin will not unblock when the remote
-		// half-closes.
-		done := make(chan struct{}, 2)
-		go func() {
-			_, _ = io.Copy(conn, os.Stdin)
-			if cw, ok := conn.(interface{ CloseWrite() error }); ok {
-				_ = cw.CloseWrite()
-			}
-			done <- struct{}{}
-		}()
-		go func() {
-			_, _ = io.Copy(os.Stdout, conn)
-			done <- struct{}{}
-		}()
-		select {
-		case <-done:
-		case <-ctx.Done():
-		}
+		pipe(ctx, conn, os.Stdin, os.Stdout)
 		return nil
 	}
 	return cmd
+}
+
+// pipe carries in to conn and conn to out until the far end closes or ctx ends.
+//
+// The end of in does not end it: `printf 'GET / ...' | mole connect` sends its whole
+// request at once, and quitting then dropped the response. A stream that can half-close
+// is told no more is coming; a blocking read of in is never waited on, since it does not
+// unblock when the far end closes.
+func pipe(ctx context.Context, conn net.Conn, in io.Reader, out io.Writer) {
+	go func() {
+		_, _ = io.Copy(conn, in)
+		if cw, ok := conn.(interface{ CloseWrite() error }); ok {
+			_ = cw.CloseWrite()
+		}
+	}()
+	done := make(chan struct{})
+	go func() {
+		_, _ = io.Copy(out, conn)
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-ctx.Done():
+	}
 }
 
 // openExportListener opens the requested UDS or TCP listener.
