@@ -665,7 +665,7 @@ func loginDiscoveredOIDC(ctx context.Context, url string, method protocol.AuthMe
 		return sessionCredentials{}, fmt.Errorf("%s advertises OAuth2 sign-in for mole clients but no client to sign in with; "+
 			"ask its operator to configure the mole-client, or pass --token", url)
 	}
-	cfg := oidc.Config{Issuer: method.Issuer, ClientID: clientID, Scopes: method.Scopes, CallbackPage: loginCallbackPage}
+	cfg := oidc.Config{Issuer: method.Issuer, ClientID: clientID, Scopes: method.Scopes, CallbackPage: loginCallbackPage, Paste: pasteReader()}
 	tok, err := cfg.Login(ctx, device)
 	if err != nil {
 		return sessionCredentials{}, err

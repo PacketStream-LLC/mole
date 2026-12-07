@@ -8,8 +8,10 @@ import (
 	"html"
 	"net"
 	"net/http"
+	"net/url"
 	"os/exec"
 	"runtime"
+	"strings"
 	"time"
 
 	"golang.org/x/oauth2"
@@ -36,6 +38,12 @@ type Config struct {
 	// CallbackPage renders the page the browser lands on when the loopback redirect
 	// returns, so a build can show its own. Nil shows a plain message.
 	CallbackPage func(CallbackResult) []byte
+
+	// Paste, when set, reads one line the user pastes while the browser flow waits,
+	// for when the browser runs on another machine and its redirect to this one's
+	// loopback never arrives: the user pastes the address it ended on, or the code.
+	// It must return once ctx ends. Nil waits for the redirect alone.
+	Paste func(ctx context.Context) (string, error)
 }
 
 // CallbackResult is how the browser sign-in ended, for CallbackPage.
@@ -147,6 +155,33 @@ func (c Config) LoginBrowser(ctx context.Context) (*oauth2.Token, error) {
 	fmt.Fprintf(promptWriter, "Opening your browser to sign in.\nIf it does not open, visit:\n\n  %s\n\n", authURL)
 	_ = openBrowser(authURL)
 
+	if c.Paste != nil {
+		fmt.Fprintf(promptWriter, "Signing in on another device? Paste the address the browser ends on (or its code) here:\n")
+		pasteCtx, stopPaste := context.WithCancel(ctx)
+		defer stopPaste()
+		go func() {
+			for {
+				line, err := c.Paste(pasteCtx)
+				if err != nil {
+					return
+				}
+				code, perr := pastedCode(line, state)
+				if perr != nil {
+					fmt.Fprintf(promptWriter, "%v; paste it again:\n", perr)
+					continue
+				}
+				if code == "" {
+					continue
+				}
+				select {
+				case resultCh <- result{code: code}:
+				default:
+				}
+				return
+			}
+		}()
+	}
+
 	select {
 	case <-ctx.Done():
 		return nil, ctx.Err()
@@ -201,6 +236,37 @@ func (c Config) LoginDevice(ctx context.Context) (*oauth2.Token, error) {
 	return tok, nil
 }
 
+// pastedCode takes the authorization code from what the user pasted: the redirect
+// address (or just its query), or the bare code. A pasted state must match; a bare
+// code carries none, which is safe because PKCE binds the code to this login.
+func pastedCode(line, state string) (string, error) {
+	line = strings.TrimSpace(line)
+	if line == "" || !strings.Contains(line, "=") {
+		return line, nil
+	}
+	query := line
+	if i := strings.IndexByte(line, '?'); i >= 0 {
+		query = line[i+1:]
+	}
+	if i := strings.IndexByte(query, '#'); i >= 0 {
+		query = query[:i]
+	}
+	q, err := url.ParseQuery(query)
+	if err != nil {
+		return "", fmt.Errorf("that is not a sign-in address")
+	}
+	if e := q.Get("error"); e != "" {
+		return "", fmt.Errorf("sign-in failed: %s %s", e, q.Get("error_description"))
+	}
+	if s := q.Get("state"); s != "" && s != state {
+		return "", fmt.Errorf("that address is from another sign-in")
+	}
+	if q.Get("code") == "" {
+		return "", fmt.Errorf("that address has no code")
+	}
+	return q.Get("code"), nil
+}
+
 // randomString returns a URL-safe random string of n bytes of entropy.
 func randomString(n int) (string, error) {
 	b := make([]byte, n)
@@ -223,7 +289,7 @@ func (c Config) writeCallbackPage(w http.ResponseWriter, ok bool, msg string) {
 
 // openBrowser attempts to open url in the system browser. A failure is
 // non-fatal; the URL is always printed so the user can open it manually.
-func openBrowser(url string) error {
+var openBrowser = func(url string) error {
 	var cmd string
 	var args []string
 	switch runtime.GOOS {
