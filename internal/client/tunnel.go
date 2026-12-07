@@ -62,6 +62,7 @@ func (c *Client) serveServer(ctx context.Context) {
 func (c *Client) attachOnce(ctx context.Context) bool {
 	srv, err := c.rest.PickServer(ctx, c.takeMoveTo())
 	if err != nil {
+		logs.Debugf("no server to attach to: %v", err)
 		return false
 	}
 
@@ -70,6 +71,7 @@ func (c *Client) attachOnce(ctx context.Context) bool {
 	// with a one-time token.
 	token, err := c.requestAttach(ctx, srv.ID)
 	if err != nil {
+		logs.Debugf("tower refused attaching to server %s: %v", srv.ID, err)
 		return false
 	}
 
@@ -77,12 +79,14 @@ func (c *Client) attachOnce(ctx context.Context) bool {
 	// speak, in this client's preference order.
 	sess, _, err := c.dialServer(ctx, srv)
 	if err != nil {
+		logs.Debugf("dial server %s: %v", srv.ID, err)
 		return false
 	}
 	// Register as the exporter on the session's first stream. The server keys the held
 	// session by the client id the TOWER gave it, which is what a brokered consumer is
 	// matched to.
 	if err := c.registerExport(ctx, sess, token); err != nil {
+		logs.Debugf("register as exporter on server %s: %v", srv.ID, err)
 		_ = sess.Close()
 		return false
 	}
@@ -97,6 +101,7 @@ func (c *Client) attachOnce(ctx context.Context) bool {
 	// for advertising an address: until it lands the client is connected but not
 	// brokerable, which is accurate.
 	if err := c.attach(srv.ID); err != nil {
+		logs.Debugf("report attachment to server %s: %v", srv.ID, err)
 		c.clearAttachedSession(sess)
 		_ = sess.Close()
 		return false
