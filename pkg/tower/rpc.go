@@ -202,6 +202,10 @@ func (s *Server) dispatch(ctx context.Context, conn *rpcConn, env protocol.Envel
 		}
 		ack, _ := json.Marshal(protocol.HelloAckPayload{ProtocolVersion: protocol.ProtocolVersion})
 		_ = conn.send(protocol.Envelope{Type: protocol.MsgHelloAck, ID: env.ID, Payload: ack})
+		if conn.role == protocol.RoleClient {
+			// A tunnel added between registering and this hello was pushed to nobody.
+			s.pushAssignment(ctx, conn.id)
+		}
 	case protocol.MsgPing:
 		_ = conn.send(protocol.Envelope{Type: protocol.MsgPong, ID: env.ID})
 	case protocol.MsgRenew:
