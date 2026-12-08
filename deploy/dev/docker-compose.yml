@@ -1,7 +1,6 @@
 # Development environment for driving mole by hand.
 #
-# It brings up TWO towers side by side so the auth providers can be compared without
-# reconfiguring anything:
+# It brings up two towers side by side so the auth providers can be compared:
 #
 #   tower-local   :8080  provider "local"   username/password for clients, admin
 #                                           tokens for servers
@@ -22,15 +21,15 @@ x-image: &image
   build:
     context: ../..
     dockerfile: Dockerfile
-    # The e2e stage carries the echo origin and the mock issuer. It is separate from
-    # the production runtime image precisely so those never ship.
+    # The e2e stage carries the echo origin and the mock issuer; the production runtime
+    # image does not.
     target: e2e
   image: mole:dev
 
 services:
   # --- shared origin -------------------------------------------------------------
-  # A TCP echo service with no published port: it is reachable ONLY through a mole
-  # tunnel, which is what makes a successful round trip meaningful.
+  # A TCP echo service with no published port: it is reachable only through a mole
+  # tunnel.
   echo:
     <<: *image
     entrypoint: ["echo"]
@@ -40,23 +39,17 @@ services:
   # --- local provider ------------------------------------------------------------
   tower-local:
     <<: *image
+    # Stores the admin token the server registers with, then starts the tower. A real
+    # deployment mints one per server with `mole-server tokens add --admin`.
+    entrypoint: ["sh", "-c"]
     command:
-      - "tower"
-      - "--listen"
-      - ":8080"
-      - "--database"
-      - "/data/tower.db"
-      # An ADMIN token, which is what the server registers with. A real deployment
-      # mints one per server with `mole-server tokens add --admin` and keeps this for
-      # bootstrapping only. Clients do not use it: they sign in as users.
-      - "--bootstrap-token"
-      - "${MOLE_DEV_AGENT_TOKEN:-dev-admin-token}"
-      - "--cors-origin"
-      - "${MOLE_DEV_UI_ORIGIN:-http://localhost:5173}"
+      - >-
+        mole-server tokens add --admin --value "${MOLE_DEV_AGENT_TOKEN:-dev-admin-token}" --database /data/tower.db &&
+        exec mole-server tower --listen :8080 --database /data/tower.db
+        --cors-origin "${MOLE_DEV_UI_ORIGIN:-http://localhost:5173}"
     environment:
-      # Seeds an admin account on first start so the UI is reachable immediately.
-      # An existing account is never overwritten. Fine for a dev box; a real
-      # deployment should use `mole-server users add` instead of a password in a file.
+      # Seeds an admin account on first start. An existing account is never overwritten.
+      # A real deployment should use `mole-server users add`, not a password in a file.
       MOLE_TOWER_BOOTSTRAP_ADMIN: "${MOLE_DEV_ADMIN_USER:-admin}"
       MOLE_TOWER_BOOTSTRAP_ADMIN_PASSWORD: "${MOLE_DEV_ADMIN_PASSWORD:-admin-dev-password}"
     ports:
@@ -76,17 +69,15 @@ services:
       tower-local:
         condition: service_healthy
     command: ["server"]
-    # Same reasoning as client-local: recover from a cold-start race rather than
-    # leaving the mesh without a server.
+    # Restart to recover from a cold-start race, as client-local does.
     restart: unless-stopped
     environment:
       MOLE_TOWER_URL: "http://tower-local:8080"
-      # Registering a server requires ADMIN; this is the bootstrap admin token.
+      # Registering a server requires admin; this is the admin token stored above.
       MOLE_TOKEN: "${MOLE_DEV_AGENT_TOKEN:-dev-admin-token}"
       MOLE_SERVER_NAME: "mesh-local"
       MOLE_SERVER_STATE_FILE: "/data/server.state.json"
-      # Bind all interfaces; advertise the name other containers can dial. A
-      # wildcard bind names no routable address, so the advertisement is separate.
+      # Bind all interfaces; advertise the name other containers can dial.
       MOLE_SERVER_WS_LISTEN: ":7100"
       MOLE_SERVER_PUBLIC_IP_OVERRIDE: "server-local"
     volumes:
@@ -99,23 +90,17 @@ services:
         condition: service_healthy
       echo:
         condition: service_started
-    # A client's credential is its USER identity, so it signs in first and then runs
-    # with the resulting session. That is the real flow, not a shortcut: the tunnels
-    # are owned by whoever logged in.
-    #
-    # The two tunnels are then defined through the TOWER, which is the only place a
-    # tunnel exists. They are arguments here rather than config-file entries because a
-    # client cannot declare a tunnel: it is assigned one.
+    # The client signs in first: its tunnels are owned by whoever logged in. The two
+    # tunnels are arguments because they are defined through the tower; a client cannot
+    # declare one in its config.
     entrypoint: ["sh", "/etc/mole/bootstrap.sh"]
     command: ["echo=echo:7000=relayed", "echo-p2p=echo:7000=direct"]
-    # The client exits if it cannot reach the tower, which can happen on a cold start
-    # before the network is fully settled. Restarting means a transient failure heals
-    # itself instead of leaving a tunnel permanently offline.
+    # The client exits if it cannot reach the tower, which can happen on a cold start.
+    # Restarting heals that.
     restart: unless-stopped
     environment:
-      # No listen address: the client dials server-local and holds that session open.
-      # Persisting the client id makes a restart re-attach as the SAME client, so it is
-      # assigned its tunnels again instead of coming back as a stranger.
+      # No listen address: the client dials server-local. Persisting the client id makes
+      # a restart re-attach as the same client and get its tunnels back.
       MOLE_TOWER_URL: "http://tower-local:8080"
       MOLE_CLIENT_STATE_FILE: "/data/client.state.json"
       MOLE_USERNAME: "${MOLE_DEV_ADMIN_USER:-admin}"
@@ -160,15 +145,14 @@ services:
       - "--cors-origin"
       - "${MOLE_DEV_UI_ORIGIN:-http://localhost:5173}"
     environment:
-      # The issuer URL must be reachable from BOTH this container and the browser,
-      # and must match the iss claim in tokens. The compose default assumes
-      # mockoidc's published port is mapped to the same localhost:9000 the browser
-      # uses, and an extra_hosts entry makes that name resolve inside the container.
+      # The issuer URL must be reachable from both this container and the browser, and
+      # must match the iss claim in tokens. The default is mockoidc's published port on
+      # localhost:9000; extra_hosts makes that name resolve inside the container.
       MOLE_OIDC_ISSUER: "${MOLE_DEV_ISSUER:-http://localhost:9000}"
       MOLE_OIDC_AUDIENCE: "mole"
       MOLE_OIDC_CLIENT_ID: "mole-dev"
-      # Owner is a tenant claim rather than the subject, which demonstrates shared
-      # ownership: several users can act as the same owner.
+      # Owner is a tenant claim, not the subject, so several users can act as the same
+      # owner.
       MOLE_OIDC_OWNER_CLAIM: "org_id"
       MOLE_OIDC_USER_CLAIM: "sub"
       MOLE_OIDC_ADMIN_CLAIM: "roles"
@@ -190,9 +174,8 @@ services:
       start_period: 2s
 
 configs:
-  # Inline config avoids a bind mount, so the repo stays clean and the topology is
-  # readable in one file. It names no tunnels: those live on the tower, and the
-  # bootstrap below is what asks for them.
+  # Inline config avoids a bind mount. It names no tunnels: those live on the tower, and
+  # the bootstrap below asks for them.
   client_local_cfg:
     content: |
       {

@@ -1,12 +1,10 @@
 # Containerized HTTP end-to-end topology for the mole project.
 #
-# Demonstrates HTTP access to an origin that NEVER publishes a port: it is
-# reachable only through a mole tunnel, exposed locally as a Unix domain socket
-# that nginx reverse-proxies. Neither the origin NOR the exporting client publishes
-# anything -- only the server listens. Two consumers prove both reach roles, and each
-# uses the credential its role actually has:
-#   client-nginx consumes its OWNED tunnel, signing in as the USER that exported it,
-#   server-nginx consumes with global reach, using an ADMIN token.
+# HTTP access to an origin that publishes no port: it is reachable only through a
+# mole tunnel, exposed locally as a Unix domain socket that nginx reverse-proxies.
+# Only the server listens. Two consumers cover both reach roles:
+#   client-nginx consumes its owned tunnel, signed in as the user that exported it,
+#   server-nginx consumes with global reach, using an admin token.
 #
 #   httporigin (no published port) -> mole tunnel -> UDS -> nginx -> http-tester
 #
@@ -22,7 +20,13 @@ services:
       dockerfile: Dockerfile
       target: e2e
     image: mole:e2e
-    command: ["tower", "--listen", ":8080", "--database", "/tmp/mole-tower.db", "--bootstrap-token", "e2e-admin-token"]
+    # The server's admin token is stored before the tower starts: a seed token stops
+    # working once the operator account below exists.
+    entrypoint: ["sh", "-c"]
+    command:
+      - >-
+        mole-server tokens add --admin --value e2e-admin-token --database /tmp/mole-tower.db &&
+        exec mole-server tower --listen :8080 --database /tmp/mole-tower.db
     environment:
       MOLE_TOWER_BOOTSTRAP_ADMIN: "e2e-operator"
       MOLE_TOWER_BOOTSTRAP_ADMIN_PASSWORD: "e2e-operator-password"
@@ -33,7 +37,7 @@ services:
       retries: 15
       start_period: 2s
 
-  # HTTP origin. No `ports:` — it is reachable ONLY through the mole tunnel.
+  # HTTP origin. No `ports:`: it is reachable only through the mole tunnel.
   httporigin:
     image: mole:e2e
     entrypoint: ["httporigin"]
@@ -49,7 +53,7 @@ services:
         condition: service_healthy
     environment:
       MOLE_TOWER_URL: "http://tower:8080"
-      # Registering a server requires ADMIN.
+      # Registering a server requires admin.
       MOLE_TOKEN: "e2e-admin-token"
       MOLE_SERVER_NAME: "web-server"
       MOLE_SERVER_STATE_FILE: "/tmp/mole-server.state.json"
@@ -57,11 +61,8 @@ services:
       MOLE_SERVER_PUBLIC_IP_OVERRIDE: "server"
     command: ["server"]
 
-  # Exporting client ("connector"): serves httporigin as tunnel "web". It publishes
-  # no port and listens on nothing -- it dials the server and holds that session open.
-  #
-  # The tunnel is defined on the TOWER by the bootstrap below, since the tower's rows
-  # are the only place a tunnel exists. The client is assigned it.
+  # Exporting client: serves httporigin as tunnel "web". It publishes no port; it dials
+  # the server. The tunnel is defined on the tower by the bootstrap below.
   exporting-client:
     image: mole:e2e
     depends_on:
@@ -75,7 +76,7 @@ services:
       MOLE_TOWER_URL: "http://tower:8080"
       MOLE_CLIENT_NAME: "web-exporter"
       MOLE_CLIENT_STATE_FILE: "/tmp/mole-client.state.json"
-      # The credential is a USER session, so the operator account owns this tunnel.
+      # The credential is a user session, so the operator account owns this tunnel.
       MOLE_USERNAME: "e2e-operator"
       MOLE_PASSWORD: "e2e-operator-password"
       XDG_CONFIG_HOME: "/tmp/mole-config"
@@ -88,7 +89,7 @@ services:
       - source: client_bootstrap
         target: /etc/mole/bootstrap.sh
 
-  # Consumer A: client role (OWNED tunnel) -> UDS -> nginx.
+  # Consumer A: client role (owned tunnel) -> UDS -> nginx.
   client-nginx:
     build:
       context: ../..
@@ -112,9 +113,8 @@ services:
       MOLE_TUNNEL_NAME: "web"
       MOLE_UDS: "/run/mole/web.sock"
     ports:
-      # Published for manual use only; the tester reaches nginx by service name. It is
-      # overridable so this topology can run alongside another stack already using the
-      # default port.
+      # Published for manual use only; the tester reaches nginx by service name.
+      # Overridable so this topology can run beside a stack already using the port.
       - "${MOLE_HTTP_CLIENT_PORT:-8081}:80"
     healthcheck:
       test: ["CMD", "wget", "-q", "-O", "-", "http://127.0.0.1:80/"]
@@ -136,7 +136,7 @@ services:
     environment:
       MOLE_ROLE: "server"
       MOLE_TOWER_URL: "http://tower:8080"
-      # An ADMIN token: this consumer registers a server identity for global reach.
+      # An admin token: this consumer registers a server identity for global reach.
       MOLE_TOKEN: "e2e-admin-token"
       MOLE_TUNNEL_NAME: "web"
       MOLE_UDS: "/run/mole/web.sock"
@@ -150,7 +150,7 @@ services:
       retries: 30
       start_period: 3s
 
-  # Tester: HTTP GET through BOTH nginx proxies; exit code gates the run.
+  # Tester: HTTP GET through both nginx proxies; exit code gates the run.
   http-tester:
     image: mole:e2e
     depends_on:

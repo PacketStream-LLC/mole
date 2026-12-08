@@ -1,15 +1,7 @@
 package e2e
 
-// Initial seeding.
-//
-// A configured seed token is LIVE. Removing the flag or the environment variable is what
-// retires it -- not the tower deciding, on the operator's behalf, that it is no longer
-// needed. A credential that silently stopped working while still configured would be a
-// setting that lies about itself.
-//
-// It is never written to the token table either, so nothing outlives the configuration:
-// stop passing the value and it is gone, with no row to clean up and no other agent
-// broken by its removal.
+// Initial seeding. The seed token works until an admin account exists, and is never
+// written to the token table.
 
 import (
 	"net/http"
@@ -47,28 +39,19 @@ func TestSeedTokenWorksWhenNoAdminExists(t *testing.T) {
 	}
 }
 
-// A configured seed token keeps working after an admin exists.
-//
-// This is the behaviour an operator can predict: the option is set, so the credential
-// works. Retiring it is done by removing it, which is a decision the deployment makes
-// rather than one the tower makes for it.
-func TestSeedTokenStaysLiveWhileConfigured(t *testing.T) {
+func TestSeedTokenIsIgnoredOnceAnAdminExists(t *testing.T) {
 	t.Parallel()
 	towerURL := startTower(t, config.TowerConfig{
 		BootstrapToken:         "seed-me",
 		BootstrapAdmin:         "operator",
 		BootstrapAdminPassword: "operator-password",
 	})
-	if !authenticates(t, towerURL, "seed-me") {
-		t.Fatal("a configured seed token must stay live even once an admin account exists")
+	if authenticates(t, towerURL, "seed-me") {
+		t.Fatal("the seed token still authenticates on an instance that has an admin")
 	}
 }
 
-// Creating an admin through the API does not revoke the credential that created it.
-//
-// A server may well be authenticating with the same value, so pulling it out from under
-// the caller mid-run would break a working deployment as a side effect of provisioning.
-func TestSeedTokenSurvivesCreatingAnAdmin(t *testing.T) {
+func TestCreatingAnAdminRetiresTheSeedToken(t *testing.T) {
 	t.Parallel()
 	towerURL := startTower(t, config.TowerConfig{BootstrapToken: "seed-me"})
 
@@ -88,13 +71,12 @@ func TestSeedTokenSurvivesCreatingAnAdmin(t *testing.T) {
 		t.Fatalf("POST /v1/users: status = %d, want 201", resp.StatusCode)
 	}
 
-	if !authenticates(t, towerURL, "seed-me") {
-		t.Fatal("creating an admin revoked the credential that created it")
+	if authenticates(t, towerURL, "seed-me") {
+		t.Fatal("the seed token still authenticates after it created an admin")
 	}
 }
 
-// Removing the configuration is what retires the token, and it takes effect on the next
-// start with the same database.
+// Removing the configuration retires the token on the next start with the same database.
 func TestRemovingTheConfiguredTokenRetiresIt(t *testing.T) {
 	t.Parallel()
 	dbPath := filepath.Join(t.TempDir(), "tower.db")
@@ -104,18 +86,14 @@ func TestRemovingTheConfiguredTokenRetiresIt(t *testing.T) {
 		t.Fatal("the seed token must authenticate while configured")
 	}
 
-	// Same database, no seed token configured: the value is not a credential any more.
 	second := startTower(t, config.TowerConfig{Database: dbPath})
 	if authenticates(t, second, "seed-me") {
 		t.Fatal("the seed token still authenticates after being removed from the configuration")
 	}
 }
 
-// The seed credential is never written to the database.
-//
-// That is what makes removing the option sufficient. A stored row would keep working
-// after the value was removed, so retiring it would mean deleting the row -- which
-// silently breaks any agent configured with the same value.
+// The seed credential is never written to the database, so removing the option is enough
+// to retire it.
 func TestSeedTokenIsNeverPersisted(t *testing.T) {
 	t.Parallel()
 	dbPath := filepath.Join(t.TempDir(), "tower.db")

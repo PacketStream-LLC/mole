@@ -1,26 +1,16 @@
 # Containerized end-to-end topology for the mole project.
 #
-# Roles wired together (all on the default compose network so services reach
-# each other by service name):
-#   tower   - control plane (REST + RPC ws), seeded with an ADMIN bootstrap token and
-#             an operator account.
-#   echo    - trivial TCP echo target the client exports as a tunnel.
-#   server  - the only component that LISTENS. Both the exporting client and the
-#             tester dial out to it, so neither needs a reachable port. It registers
-#             with the ADMIN token, because registering a server requires admin.
-#   client  - edge role; serves the echo service as tunnel "echo". It authenticates
-#             as a USER, so the operator account owns the tunnel. It publishes NO
-#             port: it dials the server and holds that session open, and the server
-#             opens streams back down it when a consumer arrives.
-#
-#             The tunnel is PROVISIONED on the tower, not configured here: the client
-#             registers to be issued an id, then `mole tunnel add` defines the tunnel
-#             against that id. See the client_bootstrap config at the bottom.
-#   tester  - consumer (e2ectl) that signs in as the same user, dials the "echo"
-#             tunnel and asserts a byte round-trip. It then provisions an unrelated
-#             tenant account and asserts that tenant can reach NOTHING -- ownership
-#             isolation is only proven by the negative case. Its exit code gates
-#             the run.
+# Roles (all on the default compose network, reached by service name):
+#   tower   - control plane, with a stored admin token and an operator
+#             account.
+#   echo    - TCP echo target the client exports as a tunnel.
+#   server  - the only component that listens. Registers with the admin token.
+#   client  - serves the echo service as tunnel "echo", signed in as the operator
+#             account. The tunnel is provisioned on the tower; see client_bootstrap
+#             at the bottom.
+#   tester  - consumer (e2ectl): signs in as the same user, dials "echo" and asserts
+#             a byte round trip, then asserts an unrelated tenant can reach nothing.
+#             Its exit code gates the run.
 #
 # Run:
 #   docker compose -f deploy/test/docker-compose.e2e.yml up --build \
@@ -32,11 +22,17 @@ services:
     build:
       context: ../..
       dockerfile: Dockerfile
-      # The e2e stage carries the test fixtures (echo, testers, mockoidc); the
-      # default runtime stage deliberately does not.
+      # The e2e stage carries the test fixtures (echo, testers, mockoidc); the runtime
+      # stage does not.
       target: e2e
     image: mole:e2e
-    command: ["tower", "--listen", ":8080", "--database", "/tmp/mole-tower.db", "--bootstrap-token", "e2e-admin-token"]
+    # The server's admin token is stored before the tower starts: a seed token stops
+    # working once the operator account below exists.
+    entrypoint: ["sh", "-c"]
+    command:
+      - >-
+        mole-server tokens add --admin --value e2e-admin-token --database /tmp/mole-tower.db &&
+        exec mole-server tower --listen :8080 --database /tmp/mole-tower.db
     environment:
       # The account clients sign in as. Its session is what owns their tunnels.
       MOLE_TOWER_BOOTSTRAP_ADMIN: "e2e-operator"
@@ -61,12 +57,12 @@ services:
         condition: service_healthy
     environment:
       MOLE_TOWER_URL: "http://tower:8080"
-      # Registering a server requires ADMIN, so this is the admin bootstrap token.
+      # Registering a server requires admin, so this is the stored admin token.
       MOLE_TOKEN: "e2e-admin-token"
       MOLE_SERVER_NAME: "e2e-server"
       MOLE_SERVER_STATE_FILE: "/tmp/mole-server.state.json"
-      # Bind every interface, then state what peers should dial. In compose that is
-      # the service name; it cannot be discovered from inside the container.
+      # Bind every interface, then state what peers should dial: the service name, which
+      # cannot be discovered from inside the container.
       MOLE_SERVER_WS_LISTEN: ":7100"
       MOLE_SERVER_PUBLIC_IP_OVERRIDE: "server"
     command: ["server"]
@@ -83,21 +79,18 @@ services:
     environment:
       MOLE_TOWER_URL: "http://tower:8080"
       MOLE_CLIENT_NAME: "e2e-exporter"
-      # Persist the client_id so a restart re-attaches as the SAME client and is
-      # assigned the tunnel again instead of coming back as a stranger.
+      # Persist the client_id so a restart re-attaches as the same client and gets the
+      # tunnel back.
       MOLE_CLIENT_STATE_FILE: "/tmp/mole-client.state.json"
-      # No listen address and no published port: this container is unreachable from
-      # outside, which is the point. It dials the server and holds that session.
-      #
-      # The credential is a USER session, obtained by `mole login` in the bootstrap.
-      # There is no token in the config: whoever signs in owns the tunnel.
+      # No listen address and no published port: it dials the server. The credential is
+      # a user session from `mole login` in the bootstrap; whoever signs in owns the
+      # tunnel.
       MOLE_USERNAME: "e2e-operator"
       MOLE_PASSWORD: "e2e-operator-password"
       XDG_CONFIG_HOME: "/tmp/mole-config"
       MOLE_CONFIG: "/etc/mole/client.json"
-    # The bootstrap runs the daemon and then defines the tunnel through the tower's
-    # API, because that is the only place a tunnel can exist. The config file below
-    # carries no tunnels -- there is no such field.
+    # The bootstrap runs the daemon and then defines the tunnel through the tower's API.
+    # The config file below has no field for tunnels.
     entrypoint: ["sh", "/etc/mole/bootstrap.sh"]
     command: ["echo=echo:7000=relayed"]
     configs:
@@ -125,8 +118,8 @@ services:
       MOLE_PASSWORD: "e2e-operator-password"
       MOLE_E2E_TUNNEL: "echo"
       MOLE_E2E_ROLE: "client"
-      # After the round trip, assert an unrelated tenant can reach NOTHING: not the
-      # tunnel, and not a server registration that would grant it reach over everyone.
+      # After the round trip, assert an unrelated tenant can reach nothing: not the
+      # tunnel, and not a server registration.
       MOLE_E2E_TENANT_USER: "e2e-tenant"
       MOLE_E2E_ADMIN_TOKEN: "e2e-admin-token"
 
@@ -137,7 +130,7 @@ configs:
         "tower_url": "http://tower:8080",
         "name": "e2e-exporter"
       }
-  # Provisioning the tunnel from the tower, which is where tunnels live. See the
-  # script for why the daemon has to be running before the tunnel can be named.
+  # Provisions the tunnel on the tower. See the script for why the daemon has to be
+  # running first.
   client_bootstrap:
     file: ../mole-client-bootstrap.sh

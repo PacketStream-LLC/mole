@@ -1,13 +1,8 @@
 package cli
 
-// Agent token administration for the "local" auth provider.
-//
-// A server is not a person and cannot type a password, so it authenticates with
-// a token. These commands mint one per agent, which is what makes a credential
-// revocable on its own instead of every agent sharing the bootstrap token.
-//
-// Like the `users` commands they open the tower database directly, so an operator can
-// provision an agent before any API credential exists.
+// Agent tokens for the "local" auth provider: one per agent, so each is revocable on
+// its own. Like the `users` commands these open the tower database directly, so an
+// agent can be provisioned before any API credential exists.
 
 import (
 	"fmt"
@@ -36,6 +31,7 @@ func newTokensAddCmd() *cobra.Command {
 		owner    string
 		user     string
 		label    string
+		value    string
 		admin    bool
 	)
 	cmd := &cobra.Command{
@@ -49,11 +45,21 @@ func newTokensAddCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
+			out := cmd.OutOrStdout()
+			if value != "" {
+				if owner == "" && !admin {
+					return fmt.Errorf("an owner is required for a non-admin token")
+				}
+				if err := local.SeedToken(db, value, owner, user, admin); err != nil {
+					return err
+				}
+				fmt.Fprintln(out, "token is in place")
+				return nil
+			}
 			value, tok, err := local.CreateToken(db, owner, user, label, admin)
 			if err != nil {
 				return err
 			}
-			out := cmd.OutOrStdout()
 			fmt.Fprintf(out, "created token id=%d owner=%s admin=%t\n", tok.ID, tok.OwnerID, tok.Admin)
 			fmt.Fprintf(out, "%s\n", value)
 			fmt.Fprintln(cmd.ErrOrStderr(), "Store it now: the value is not recoverable.")
@@ -65,6 +71,7 @@ func newTokensAddCmd() *cobra.Command {
 	cmd.Flags().StringVar(&owner, "owner", "", "owner id the token acts as (required unless --admin)")
 	cmd.Flags().StringVar(&user, "user", "", "user id recorded on the token")
 	cmd.Flags().StringVar(&label, "label", "", "operator-facing note, e.g. the agent name")
+	cmd.Flags().StringVar(&value, "value", "", "store this value instead of minting one, for provisioning scripts; an existing token with it is left as it is")
 	cmd.Flags().BoolVar(&admin, "admin", false, "make it an admin credential (required to register a server)")
 	return cmd
 }
