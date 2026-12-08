@@ -48,16 +48,11 @@ export interface TunnelInitial extends TunnelValues {
 }
 
 /**
- * TunnelDialog creates or edits a tunnel.
+ * TunnelDialog creates or edits a tunnel. The tower records it and pushes the assignment
+ * to the client, so the client needs no configuration file.
  *
- * The tower is the single source of truth for tunnels, so a tunnel defined here needs
- * no configuration file on the client: the tower records it and pushes the assignment
- * to the client, which then serves it.
- *
- * It is a dialog rather than a panel on the page because defining a tunnel is a task
- * with an outcome, not a view. Opening it inline pushed the listing down the page, so
- * the rows an operator was reading moved while they were reading them, and on a narrow
- * viewport the form landed off-screen with no sign it had opened at all.
+ * It is a dialog because an inline form pushed the listing down the page and opened
+ * off-screen on narrow viewports.
  */
 export function TunnelDialog({
   open,
@@ -138,12 +133,7 @@ export function TunnelDialog({
   );
 }
 
-/**
- * Shell is the dialog minus the form, for the states that have no fields to submit.
- *
- * The title stays put across all of them so the dialog does not appear to change
- * identity while it resolves what it can offer.
- */
+/** Shell is the dialog minus the form, for the states that have no fields to submit. */
 function Shell({
   title,
   description,
@@ -183,12 +173,7 @@ function Loading() {
   );
 }
 
-/**
- * NoClients replaces the form when nothing could serve a tunnel.
- *
- * A tunnel forwards to an address on a client's machine, so with no client the fields
- * have nothing to describe. Saying so beats an enabled form that fails on submit.
- */
+/** NoClients replaces the form when no client exists to serve a tunnel. */
 function NoClients() {
   return (
     <Empty className="border">
@@ -217,7 +202,6 @@ function TunnelFields({
   description: string;
   clients: ClientInfo[];
   initial?: TunnelInitial;
-  /** pinnedClient is the client selected by the caller for this create flow. */
   pinnedClient?: ClientInfo;
   busy: boolean;
   error?: string;
@@ -254,9 +238,8 @@ function TunnelFields({
             <Select
               value={clientID}
               onValueChange={setClientID}
-              // The client owns the target address, so which client serves a tunnel is
-              // not something an edit can change: it would repoint the tunnel at a
-              // different machine's idea of that address.
+              // The client owns the target address, so an edit cannot move a tunnel to
+              // another client.
               disabled={editing}
             >
               <SelectTrigger id="tunnel-client">
@@ -314,8 +297,7 @@ function TunnelFields({
 
         <Field>
           <FieldTitle id="tunnel-mode">Mode</FieldTitle>
-          {/* Two choices, so both stay visible with their trade-off: a dropdown hid
-              the alternative behind a click and showed only the chosen label. */}
+          {/* Two choices, so both stay visible with their trade-off. */}
           <ToggleGroup
             type="single"
             value={mode}

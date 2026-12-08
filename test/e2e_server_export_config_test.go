@@ -1,11 +1,7 @@
 package e2e
 
-// Auto-export on a SERVER is configuration, not a flag.
-//
-// It used to be flag-only, held in locals in the server command and passed to
-// server.New. A compose or systemd deployment -- which is how a server is actually run,
-// and which configures everything else by file or environment -- could not enable it at
-// all, while PRODUCT.md has a server exporting tunnels as Unix sockets unconditionally.
+// Auto-export is settable from a config file and from the environment, which is how a
+// compose or systemd deployment configures a server.
 
 import (
 	"context"
@@ -20,13 +16,11 @@ import (
 	"github.com/PacketStream-LLC/mole/pkg/tower"
 )
 
-// A config FILE turns auto-export on and names the directory, with no flags involved.
 func TestServerAutoExportFromConfigFile(t *testing.T) {
 	t.Parallel()
 	exportDir := filepath.Join(socketDir(t), "server-export")
 
-	// Written and read as a real deployment's file, so the json tags are part of what
-	// is under test: a field renamed here silently stops being settable.
+	// Written and read as a file so the json tags are under test.
 	path := filepath.Join(t.TempDir(), config.ServerConfigFile)
 	writeJSON(t, path, map[string]any{
 		"auto_export": true,
@@ -44,20 +38,15 @@ func TestServerAutoExportFromConfigFile(t *testing.T) {
 		t.Fatalf("export_dir = %q, want %q", cfg.ExportDir, exportDir)
 	}
 
-	// And it takes effect: a server started from this config alone exports a reachable
-	// tunnel into that directory.
 	assertServerExports(t, cfg, exportDir)
 }
 
-// Environment variables do the same, which is what a container deployment sets.
-//
-// Not parallel: t.Setenv mutates process state, and the standard library refuses to
-// combine the two rather than let one test's environment leak into another's.
+// Not parallel: t.Setenv mutates process state.
 func TestServerAutoExportFromEnvironment(t *testing.T) {
 	exportDir := filepath.Join(socketDir(t), "server-export")
 	t.Setenv("MOLE_SERVER_AUTO_EXPORT", "true")
 	t.Setenv("MOLE_SERVER_EXPORT_DIR", exportDir)
-	// No file anywhere, so the environment is unambiguously what supplied these.
+	// No config file exists, so the environment is what supplies these.
 	t.Setenv(config.ConfigDirEnv, t.TempDir())
 
 	cfg := config.DefaultServer()
@@ -74,7 +63,7 @@ func TestServerAutoExportFromEnvironment(t *testing.T) {
 	assertServerExports(t, cfg, exportDir)
 }
 
-// The client half is settable the same way, since the daemon is configured as a service.
+// The client daemon is settable the same way.
 func TestClientAutoExportFromConfigFileAndEnvironment(t *testing.T) {
 	t.Run("file", func(t *testing.T) {
 		dir := filepath.Join(socketDir(t), "client-export")
@@ -112,17 +101,13 @@ func TestClientAutoExportFromConfigFileAndEnvironment(t *testing.T) {
 }
 
 // assertServerExports starts a server from cfg against a fresh tower and asserts a
-// reachable tunnel appears in exportDir as <tunnel-id>.sock, carrying bytes.
-//
-// A server names sockets by ID rather than by name: it reaches every tunnel across every
-// owner, so two clients' tunnels called "web" are routine and neither name is the
-// server operator's to disambiguate.
+// reachable tunnel appears in exportDir as <tunnel-id>.sock, carrying bytes. A server
+// names sockets by id because tunnel names repeat across owners.
 func assertServerExports(t *testing.T, cfg config.ServerConfig, exportDir string) {
 	t.Helper()
 	echoAddr := startEchoServer(t)
-	// The server registers with an ADMIN credential and the exporting client with a
-	// tenant one, which is the split a real deployment has: a server's reach across
-	// owners is what makes exporting every tunnel meaningful.
+	// The server registers with an admin credential and the exporting client with a
+	// tenant one, so the server's reach comes from being admin.
 	towerURL := startTower(t, config.TowerConfig{}, tower.WithResolver(localResolver(t,
 		map[string]auth.Principal{
 			serverAdminToken: serverAdmin(),
@@ -137,17 +122,15 @@ func assertServerExports(t *testing.T, cfg config.ServerConfig, exportDir string
 	cfg.Name = "exporting-server"
 	cfg.StateFile = filepath.Join(t.TempDir(), "server.state.json")
 	cfg.WSListen = "127.0.0.1:0"
-	// One transport only. With WebRTC also open the exporting client may attach over it,
-	// and this server would then be brokering itself a session over a path that needs a
-	// signaling handshake it is on both ends of -- which is not what this test is about.
+	// One transport only: with WebRTC open the exporting client may attach over it.
 	cfg.DisableWebRTC = true
 	startServerAgentCfg(t, ctx, cfg)
 
 	startExporter(t, ctx, towerURL, tenantToken, "exporter", echoAddr, "")
 
-	// The tunnel id is not known up front, so wait for the one socket to appear. It can
-	// take a full reconcile interval: the exporting client is a different client, so
-	// nothing pushes its new tunnel to this server.
+	// The tunnel id is not known up front, so wait for the one socket to appear. That can
+	// take a full reconcile interval, since nothing pushes another client's tunnel to
+	// this server.
 	var sock string
 	waitUntilSocket(t, func() bool {
 		entries, err := os.ReadDir(exportDir)
@@ -167,14 +150,11 @@ func assertServerExports(t *testing.T, cfg config.ServerConfig, exportDir string
 		return false
 	}, "the server to export the tunnel as a socket in "+exportDir)
 
-	// Retried, because the socket existing does not mean the tunnel is ready: the
-	// exporting client still has to be holding a session to a server. See
-	// roundTripSocket.
+	// The socket existing does not mean the tunnel is ready. See roundTripSocket.
 	roundTripSocket(t, sock, []byte("through the server's export dir"))
 }
 
-// writeJSON writes a config file, so a test exercises the json tags a deployment
-// actually writes rather than setting struct fields directly.
+// writeJSON writes a config file, so a test exercises the json tags a deployment writes.
 func writeJSON(t *testing.T, path string, body any) {
 	t.Helper()
 	data, err := json.Marshal(body)
@@ -186,6 +166,5 @@ func writeJSON(t *testing.T, path string, body any) {
 	}
 }
 
-// tenantToken is the exporting client's credential, distinct from the server's admin
-// one so the server's reach comes from being admin rather than from sharing an owner.
+// tenantToken is the exporting client's credential, distinct from the server's admin one.
 const tenantToken = "tenant-token"

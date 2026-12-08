@@ -15,7 +15,6 @@ import (
 	"github.com/PacketStream-LLC/mole/pkg/config"
 )
 
-// authorizedHeader runs cfg's authorizer on a request and returns one header.
 func authorizedHeader(t *testing.T, cfg config.ClientConfig, name string) string {
 	t.Helper()
 	req := httptest.NewRequest(http.MethodGet, "http://tower/v1/info", nil)
@@ -105,10 +104,9 @@ func TestSessionRefreshesAnExpiredLogin(t *testing.T) {
 	}
 }
 
-// Two processes sharing a login -- a daemon and a command run beside it -- must not
-// both refresh from the same refresh token. The issuer rotates it on every refresh and
-// treats a spent one as theft, revoking the whole login; that is what logged a running
-// daemon out. The second process adopts the first one's refresh instead.
+// Two processes sharing a login must not both refresh from the same refresh token: the
+// issuer rotates it on every refresh and revokes the whole login when a spent one is
+// presented. The second process adopts the first one's refresh.
 func TestSessionsSharingALoginRefreshOnce(t *testing.T) {
 	isolateCredentials(t)
 	var issuer *httptest.Server
@@ -157,8 +155,7 @@ func TestSessionsSharingALoginRefreshOnce(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Both load the same expired login before either refreshes, as a daemon and a
-	// command started beside it do.
+	// Both load the same expired login before either refreshes.
 	daemon, command := loadSession("http://tower-a"), loadSession("http://tower-a")
 	first, err := command.token()
 	if err != nil {
@@ -200,14 +197,14 @@ func TestCollectRequestInputs(t *testing.T) {
 		}
 	}
 
-	// An optional input left out is simply not sent; a required one is an error.
+	// An optional input left out is not sent; a required one is an error.
 	if _, err := collect("X-Region=us"); err != nil {
 		t.Fatalf("optional input left out: %v", err)
 	}
 	if _, err := collect("project=project-1"); err == nil || !strings.Contains(err.Error(), "Region") {
 		t.Fatalf("missing required input: err = %v", err)
 	}
-	// An input the tower did not ask for is a mistake worth reporting.
+	// An input the tower did not ask for is an error.
 	if _, err := collect("X-Region=us", "X-Other=1"); err == nil {
 		t.Fatal("an input the tower did not ask for was accepted")
 	}

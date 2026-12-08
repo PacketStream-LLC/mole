@@ -2,22 +2,19 @@ package transport
 
 import "time"
 
-// MessageConn is a minimal message-oriented websocket abstraction used by the
-// RPC control channel (text/JSON frames). Both github.com/gorilla/websocket
-// and github.com/fasthttp/websocket *Conn satisfy this via WriteMessage/
-// ReadMessage, so the tower (fasthttp) and agents (gorilla) share the same RPC
-// code.
+// MessageConn is the websocket surface the RPC channel needs. Both
+// gorilla/websocket and fasthttp/websocket conns satisfy it, so the tower and
+// agents share the RPC code.
 type MessageConn interface {
 	ReadMessage() (messageType int, p []byte, err error)
 	WriteMessage(messageType int, data []byte) error
 	Close() error
 }
 
-// TextMessage is the websocket opcode for UTF-8 text frames (RFC 6455).
+// TextMessage is the websocket opcode for text frames (RFC 6455).
 const TextMessage = 1
 
-// RPCConn wraps a MessageConn to send and receive JSON RPC envelopes as text
-// frames.
+// RPCConn sends and receives JSON RPC envelopes as text frames.
 type RPCConn struct {
 	ws MessageConn
 }
@@ -30,8 +27,7 @@ func (c *RPCConn) WriteMessage(data []byte) error {
 	return c.ws.WriteMessage(TextMessage, data)
 }
 
-// ReadMessage reads the next text/binary frame payload, skipping control
-// frames handled by the underlying library.
+// ReadMessage returns the next text or binary frame payload.
 func (c *RPCConn) ReadMessage() ([]byte, error) {
 	for {
 		mt, data, err := c.ws.ReadMessage()
@@ -47,15 +43,9 @@ func (c *RPCConn) ReadMessage() ([]byte, error) {
 // Close closes the underlying websocket.
 func (c *RPCConn) Close() error { return c.ws.Close() }
 
-// ReadDeadliner exposes the underlying socket's read deadline, when it has one.
-//
-// It exists because Close is not always enough to end a connection. A hijacked fasthttp
-// connection has a Close that does nothing -- the socket is closed when the hijack
-// handler returns -- so the only way to end one from another goroutine is to make its
-// blocked read return, and expiring the read deadline is how that is done portably.
-//
-// The second return reports whether the socket supports it, since MessageConn does not
-// require it.
+// ReadDeadliner returns the underlying socket's read deadline setter, if it has
+// one. A hijacked fasthttp connection's Close does nothing, so expiring the
+// read deadline is the only way to end it from another goroutine.
 func (c *RPCConn) ReadDeadliner() (interface{ SetReadDeadline(time.Time) error }, bool) {
 	d, ok := c.ws.(interface{ SetReadDeadline(time.Time) error })
 	return d, ok

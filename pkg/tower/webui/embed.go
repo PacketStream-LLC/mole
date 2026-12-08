@@ -14,20 +14,15 @@ import (
 //go:embed all:dist
 var dist embed.FS
 
-// enabled reports whether real UI assets were staged before this binary was built.
-//
-// The build tag alone is not enough to answer that. The embed directory always
-// contains a committed placeholder so the tagged build can compile in a fresh
-// clone, which means a tagged binary may still carry no UI. Probing for index.html
-// distinguishes the two, so forgetting scripts/build-ui yields an API-only tower
-// instead of a UI that 404s its own assets.
+// enabled reports whether real UI assets were staged before this build. The embed
+// directory always holds a committed placeholder so a tagged build compiles in a
+// fresh clone, so the tag alone does not say; index.html does.
 var enabled = func() bool {
 	_, err := fs.Stat(dist, "dist/index.html")
 	return err == nil
 }()
 
-// assets strips the "dist" prefix so index.html sits at the FS root, which is
-// what the static handler and the SPA fallback expect to find.
+// assets strips the "dist" prefix so index.html sits at the FS root.
 func assets() fs.FS {
 	if !enabled {
 		return nil

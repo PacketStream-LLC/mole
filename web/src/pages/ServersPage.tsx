@@ -21,20 +21,15 @@ import { Badge } from "@/components/reui/badge";
 import { Button } from "@/components/ui/button";
 
 /**
- * ServersPage lists the mesh backbone that carries relayed tunnels.
- *
- * "Connected" is not sufficient here, which is why this page separates two states the
- * old one collapsed: a server that is connected but advertising no endpoint cannot
- * carry anything, and that is a confusing failure to debug from a green badge. It is
- * called out as degraded rather than shown as fine.
+ * ServersPage lists the mesh servers that carry relayed tunnels. A server that is
+ * connected but advertising no endpoint cannot carry anything, so it shows as degraded.
  */
 export function ServersPage() {
   const [query, setQuery] = useState("");
 
   const servers = useServers(query);
   const info = useTowerInfo();
-  // Relayed tunnels are what make a server load-bearing, so the page says how many
-  // are depending on this backbone.
+  // Relayed tunnels are what depend on these servers, so the page counts them.
   const tunnels = useTunnels();
   const del = useDeleteServer();
   const maintenance = useSetServerMaintenance();
@@ -74,9 +69,8 @@ export function ServersPage() {
     {
       key: "endpoints",
       header: "Endpoints",
-      // A server advertises one endpoint per transport it has open, so this lists
-      // them rather than showing a single address. The transport is what a consumer
-      // matches on; the address is only meaningful to that transport.
+      // A server advertises one endpoint per open transport, and the transport is what
+      // a consumer matches on.
       render: (s) =>
         s.endpoints?.length ? (
           <ul className="flex flex-col gap-1">
@@ -146,8 +140,6 @@ export function ServersPage() {
             label="Delete"
             icon={<TrashIcon data-icon="inline-start" />}
             title={`Delete server ${s.name || s.id}?`}
-            // A server is what carries relayed tunnels, so removing one changes what
-            // can be brokered.
             description="Relayed tunnels may lose their carrier. It registers again the next time the server connects."
             confirmLabel="Delete server"
             disabled={del.isPending}

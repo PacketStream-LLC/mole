@@ -1,9 +1,7 @@
 package cli
 
-// Error reporting belongs to main(), which prints "error: ...". Cobra must therefore be
-// silenced, or every failure is printed twice -- once by cobra as it unwinds and once by
-// main. These pin that, because the duplicate is invisible in a unit test and only shows
-// up when somebody runs the binary.
+// main() prints the error, so cobra must stay silent or every failure prints twice.
+// Only running the binary would show the duplicate.
 
 import (
 	"bytes"
@@ -12,16 +10,13 @@ import (
 	"github.com/spf13/cobra"
 )
 
-// runSilenced executes a root command with its output captured, returning what cobra
-// itself printed.
 func runSilenced(t *testing.T, root *cobra.Command, args ...string) string {
 	t.Helper()
 	var out bytes.Buffer
 	root.SetOut(&out)
 	root.SetErr(&out)
 	root.SetArgs(args)
-	// The error is returned to the caller (main), which is the point: what matters here
-	// is that cobra did not ALSO print it.
+	// The error goes back to main; cobra must not print it too.
 	_ = root.Execute()
 	return out.String()
 }
@@ -52,8 +47,7 @@ func TestServerRootSilencesCobraErrorPrinting(t *testing.T) {
 	}
 }
 
-// The flags the real binaries set. A future edit that drops SilenceErrors from either
-// entry point brings the double print straight back, and nothing else would catch it.
+// The real binaries must set SilenceErrors; nothing else would catch its removal.
 func TestEntryPointsSetBothSilenceFlags(t *testing.T) {
 	client := newClientCmd()
 	client.SilenceUsage = true
@@ -63,12 +57,8 @@ func TestEntryPointsSetBothSilenceFlags(t *testing.T) {
 	}
 }
 
-// The long-lived process is `mole daemon`, and the root itself runs nothing.
-//
-// A root that ran the client would block a terminal for anyone who typed the binary's
-// name to see what it does, and it would make a service unit indistinguishable from a
-// mistake. This pins the split, because a Run restored on the root would not fail
-// anything else.
+// The root runs nothing: the long-lived process is `mole daemon`, so typing the
+// binary's name cannot block a terminal.
 func TestDaemonIsASubcommandAndTheRootRunsNothing(t *testing.T) {
 	root := newClientCmd()
 
@@ -88,15 +78,13 @@ func TestDaemonIsASubcommandAndTheRootRunsNothing(t *testing.T) {
 	if daemon.RunE == nil && daemon.Run == nil {
 		t.Error("`daemon` does not run anything")
 	}
-	// The daemon takes its configuration from flags, not positional arguments; a stray
-	// argument is a mistake worth reporting rather than ignoring.
+	// The daemon takes flags only; a stray argument is an error.
 	if daemon.Args == nil {
 		t.Error("`daemon` accepts any positional arguments; it should take none")
 	}
 }
 
-// The control commands are still reachable from the root, so moving the daemon under a
-// name did not push everything else a level deeper.
+// The control commands stay reachable from the root.
 func TestControlCommandsStayOnTheRoot(t *testing.T) {
 	root := newClientCmd()
 	addAuthCommands(root)

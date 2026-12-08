@@ -1,30 +1,9 @@
 package transport
 
-// WebRTC tunnel transport.
-//
-// A peer of websocket and tcp, not a fallback for them: it carries the same yamux
-// session, and nothing above this package can tell which transport a tunnel is using.
-// Always compiled in; whether it is USED is decided at runtime by config and by
-// whether a Signaler is available.
-//
-// What distinguishes it is that it needs NO reachable port. websocket and tcp both
-// require the far side to accept an inbound connection on an address it can advertise;
-// ICE instead has both peers gather candidates and negotiate a path, hole punching to
-// a direct one where possible and falling back to a TURN relay. That makes it the
-// broadest-reaching option -- including for an agent behind symmetric NAT, which
-// cannot use the other two no matter what it advertises.
-//
-// The trade is CPU: SCTP over mandatory DTLS is not a cheaper wire than websocket, and
-// raw tcp is cheaper than both. It is preferred first because a tunnel that connects
-// beats one that would have been marginally faster.
-//
-// It needs no PublicIP either. ICE gathers server-reflexive candidates via STUN, so the
-// routable address is DISCOVERED rather than configured -- the one case where the
-// undiscoverable-address problem solves itself.
-//
-// Its advertised Address is the agent's own id, not a host:port: a peer reaches it by
-// signaling through the tower, not by connecting to an address. That only works
-// because Endpoint.Address is opaque to everything above this file.
+// WebRTC tunnel transport. It carries the same yamux session as websocket and
+// tcp but needs no reachable port and no PublicIP: ICE negotiates the path and
+// STUN discovers the address. Its advertised Address is the agent's own id,
+// reached by signaling through the tower.
 
 import (
 	"context"
@@ -46,16 +25,16 @@ import (
 
 func init() { Register(&webrtcTransport{}) }
 
-// defaultSTUN is a public STUN server, used when none is configured. STUN only
-// reveals the agent's own reflexive address; no tunnel bytes pass through it.
+// defaultSTUN is used when no ICE server is configured. STUN only reveals the
+// agent's reflexive address; no tunnel bytes pass through it.
 var defaultSTUN = []string{"stun:stun.l.google.com:19302"}
 
-// handshakeTimeout bounds ICE negotiation. Hole punching either succeeds quickly or
-// needs a relay, so waiting longer mainly delays falling back to another transport.
+// handshakeTimeout bounds ICE negotiation. Waiting longer mostly delays the
+// fallback to another transport.
 const handshakeTimeout = 20 * time.Second
 
-// signalKind distinguishes the messages in the handshake. Both sides trade SDP once,
-// then stream candidates until connected.
+// signalKind is a handshake message kind. Both sides trade SDP once, then
+// stream candidates until connected.
 type signalKind string
 
 const (
@@ -64,16 +43,13 @@ const (
 	signalCandidate signalKind = "candidate"
 )
 
-// webrtcSignal is this transport's own wire format, carried opaquely by the tower.
+// webrtcSignal is this transport's wire format, carried opaquely by the tower.
 type webrtcSignal struct {
 	Kind signalKind `json:"kind"`
-	// Session is the id the CALLER chose for this handshake. The callee echoes it so
-	// both sides scope their candidate exchange to the same conversation, which is
-	// what keeps concurrent connections between the same pair from interleaving.
-	Session string `json:"session"`
-	// SDP is set for offer and answer.
-	SDP string `json:"sdp,omitempty"`
-	// Candidate is set for candidate messages.
+	// Session is the id the caller chose for this handshake. The callee echoes it,
+	// which keeps concurrent handshakes between the same pair apart.
+	Session   string                   `json:"session"`
+	SDP       string                   `json:"sdp,omitempty"`
 	Candidate *webrtc.ICECandidateInit `json:"candidate,omitempty"`
 }
 
@@ -85,14 +61,9 @@ type webrtcTransport struct {
 
 func (t *webrtcTransport) Name() string { return NameWebRTC }
 
-// peerAPI returns the pion API for an ICE bind set, configured to hand out DETACHED
-// data channels.
-//
-// Detaching is what makes a data channel an io.ReadWriteCloser instead of a message
-// callback, which is what lets yamux run over it unchanged -- so every transport
-// presents the same Session semantics regardless of wire protocol. It must be enabled
-// on the API, not per channel, hence the shared instances. The bind set lives there
-// too, which is why there is one per set rather than one in all.
+// peerAPI returns the pion API for an ICE bind set. Data channels are detached
+// so yamux can use them as an io.ReadWriteCloser. Detaching and the bind set
+// are both API-wide settings, hence one API per set.
 func (t *webrtcTransport) peerAPI(bind iceBind) *webrtc.API {
 	t.mu.Lock()
 	defer t.mu.Unlock()
@@ -156,18 +127,13 @@ func newSessionID() (string, error) {
 	return hex.EncodeToString(b[:]), nil
 }
 
-// Listen makes this agent answerable to WebRTC offers.
-//
-// There is nothing to bind: ICE allocates its own sockets per connection. What this
-// really does is start watching the signaling channel for offers, so "listening" here
-// means "reachable by signaling". Without a Signaler it declines, and the tunnel connection
-// treats that as this transport being unavailable and moves on.
+// Listen starts answering WebRTC offers from the signaling channel. There is
+// nothing to bind: ICE allocates its own sockets per connection.
 func (t *webrtcTransport) Listen(cfg ListenConfig) (Listener, error) {
 	if cfg.Signaler == nil {
 		return nil, fmt.Errorf("transport: webrtc needs a signaling channel to accept connections")
 	}
-	// Resolve every bind set before subscribing, so a bad address fails the listener
-	// at startup instead of every handshake that would have used it.
+	// Resolve every bind set first, so a bad address fails at startup.
 	bind, err := parseICEBind(cfg.ICEBind)
 	if err != nil {
 		return nil, err
@@ -181,8 +147,7 @@ func (t *webrtcTransport) Listen(cfg ListenConfig) (Listener, error) {
 		byRole[role] = t.peerAPI(b)
 	}
 
-	// A session-less subscription: offers arrive before any session exists on this
-	// side, so the dialer's session id is what scopes each subsequent exchange.
+	// Subscribe without a session: offers arrive before any session exists here.
 	msgs, release, err := cfg.Signaler.Recv("", "")
 	if err != nil {
 		return nil, err
@@ -200,8 +165,7 @@ func (t *webrtcTransport) Listen(cfg ListenConfig) (Listener, error) {
 		done:     make(chan struct{}),
 		endpoint: Endpoint{
 			Transport: NameWebRTC,
-			// The agent's own id: a peer reaches it by signaling, not by address.
-			Address: cfg.Signaler.AgentID(),
+			Address:   cfg.Signaler.AgentID(),
 		},
 	}
 	go l.acceptOffers(msgs)
@@ -224,8 +188,8 @@ type webrtcListener struct {
 	endpoint Endpoint
 }
 
-// acceptOffers answers each inbound offer on its own goroutine, so a slow or failed
-// handshake never blocks the next peer.
+// acceptOffers answers each offer on its own goroutine, so a slow handshake
+// does not block the next peer.
 func (l *webrtcListener) acceptOffers(msgs <-chan SignalMessage) {
 	for {
 		select {
@@ -237,8 +201,7 @@ func (l *webrtcListener) acceptOffers(msgs <-chan SignalMessage) {
 			}
 			var sig webrtcSignal
 			if err := json.Unmarshal(msg.Data, &sig); err != nil || sig.Kind != signalOffer {
-				// Candidates for an in-flight handshake are delivered on that
-				// handshake's own session subscription, not here.
+				// Candidates arrive on their handshake's own session subscription.
 				continue
 			}
 			if msg.From == "" || sig.Session == "" || sig.Session != msg.Session {
@@ -263,8 +226,7 @@ func (l *webrtcListener) acceptOffers(msgs <-chan SignalMessage) {
 	}
 }
 
-// answer completes the callee half: apply the offer, reply, trade candidates, and
-// surface the resulting data channel as a Session.
+// answer runs the callee half of a handshake and queues the resulting Session.
 func (l *webrtcListener) answer(msg SignalMessage, offer webrtcSignal) error {
 	ctx, cancel := context.WithTimeout(context.Background(), handshakeTimeout)
 	defer cancel()
@@ -278,8 +240,7 @@ func (l *webrtcListener) answer(msg SignalMessage, offer webrtcSignal) error {
 		return err
 	}
 
-	// Wait for the caller's data channel rather than creating one, so exactly one
-	// side opens it.
+	// Only the caller creates the data channel.
 	ch := make(chan *webrtc.DataChannel, 1)
 	pc.OnDataChannel(func(dc *webrtc.DataChannel) {
 		select {
@@ -328,11 +289,7 @@ func (l *webrtcListener) Close() error {
 	return nil
 }
 
-// Dial reaches a peer by signaling rather than by connecting to an address.
-//
-// cfg.Address is the peer's agent id, which is what this transport's Listener
-// advertised. The handshake runs over the tower, and if ICE succeeds the bytes flow
-// peer-to-peer without touching it.
+// Dial reaches a peer by signaling. cfg.Address is the peer's agent id.
 func (t *webrtcTransport) Dial(ctx context.Context, cfg DialConfig) (Session, error) {
 	if cfg.Signaler == nil {
 		return nil, fmt.Errorf("transport: webrtc needs a signaling channel to dial")
@@ -357,8 +314,7 @@ func (t *webrtcTransport) Dial(ctx context.Context, cfg DialConfig) (Session, er
 		return nil, err
 	}
 
-	// The caller creates the data channel; the callee waits for it. Exactly one side
-	// must, or both would open a channel the other ignores.
+	// Only the caller creates the data channel; the callee waits for it.
 	dc, err := pc.CreateDataChannel("mole", nil)
 	if err != nil {
 		_ = pc.Close()

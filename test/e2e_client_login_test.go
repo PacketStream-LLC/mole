@@ -14,9 +14,8 @@ import (
 	"github.com/PacketStream-LLC/mole/pkg/molesdk"
 )
 
-// TestClientLoginOwnsItsTunnels is the credential story a client actually uses: it
-// signs in with a username and password, and the resulting session is what owns the
-// tunnels it exports. Two users must not see each other's.
+// TestClientLoginOwnsItsTunnels checks that a password sign-in yields a session that owns
+// the tunnels it exports, and that two users do not see each other's.
 func TestClientLoginOwnsItsTunnels(t *testing.T) {
 	t.Parallel()
 	echoAddr := startEchoServer(t)
@@ -31,7 +30,7 @@ func TestClientLoginOwnsItsTunnels(t *testing.T) {
 
 	rest := towerclient.NewREST(towerURL, nil)
 
-	// A client discovers HOW to authenticate before it has any credential.
+	// Auth methods are discoverable before the client has any credential.
 	methods, err := rest.ClientAuthMethods(ctx)
 	if err != nil {
 		t.Fatalf("auth methods: %v", err)
@@ -40,8 +39,7 @@ func TestClientLoginOwnsItsTunnels(t *testing.T) {
 		t.Fatalf("a local tower must advertise password sign-in, got %+v", methods.Methods)
 	}
 
-	// The operator creates two ordinary accounts through the API, using its own
-	// session. This is the admin path: minting accounts requires admin.
+	// Creating accounts requires admin, so the operator's session does it.
 	operatorToken := signIn(t, ctx, rest, "operator", "operator-password")
 	adminREST := towerclient.NewREST(towerURL, auth.BearerAuthorizer(operatorToken))
 	createUser(t, ctx, towerURL, operatorToken, "alice", "alice-password")
@@ -51,15 +49,11 @@ func TestClientLoginOwnsItsTunnels(t *testing.T) {
 		t.Fatalf("operator info: %v", err)
 	}
 
-	// A server carries the bytes, on a token the operator mints for it.
-	//
-	// It cannot reuse the seed token: this instance was provisioned with an admin
-	// account, so the seed credential is already retired. Minting a per-server token is
-	// what a provisioned deployment does, and it is revocable on its own.
+	// The server needs a minted token: provisioning an admin account retired the seed
+	// token.
 	serverToken := createToken(t, ctx, towerURL, operatorToken, "server-1")
 	startServerAgent(t, ctx, towerURL, serverToken, "server")
 
-	// Alice's session is her client's credential.
 	aliceToken := signIn(t, ctx, rest, "alice", "alice-password")
 	startExporter(t, ctx, towerURL, aliceToken, "alice-exporter", echoAddr, "")
 
@@ -70,12 +64,10 @@ func TestClientLoginOwnsItsTunnels(t *testing.T) {
 	defer alice.Close()
 	tunnelID := waitForTunnel(t, ctx, alice, "echo")
 
-	// The tunnel is Alice's, and it carries bytes.
 	conn := dialTunnel(t, ctx, alice, tunnelID)
 	defer conn.Close()
 	roundTrip(t, conn, []byte("hello as alice"))
 
-	// Bob signs in with his own password and must not see it.
 	bobToken := signIn(t, ctx, rest, "bob", "bob-password")
 	bob := connectSDK(t, ctx, molesdk.Options{
 		TowerURL: towerURL, Token: bobToken,
@@ -95,7 +87,7 @@ func TestClientLoginOwnsItsTunnels(t *testing.T) {
 		t.Fatal("a plain user session registered a server")
 	}
 
-	// Signing out revokes the session, so the credential stops working.
+	// Signing out revokes the session.
 	if err := towerclient.NewREST(towerURL, auth.BearerAuthorizer(bobToken)).SignOut(ctx); err != nil {
 		t.Fatalf("sign out: %v", err)
 	}
@@ -104,8 +96,8 @@ func TestClientLoginOwnsItsTunnels(t *testing.T) {
 	}
 }
 
-// TestSignInRejectsBadCredentials pins that a wrong password yields no token, with
-// the same answer as an unknown user.
+// TestSignInRejectsBadCredentials checks that a wrong password yields no token, with the
+// same answer as an unknown user.
 func TestSignInRejectsBadCredentials(t *testing.T) {
 	t.Parallel()
 	towerURL := startTower(t, config.TowerConfig{
@@ -160,9 +152,6 @@ func createUser(t *testing.T, ctx context.Context, towerURL, adminToken, user, p
 }
 
 // createToken mints an admin agent token through the API and returns its value.
-//
-// Registering a server requires admin, so this is what an operator does for each
-// server once the instance is provisioned and the seed credential is retired.
 func createToken(t *testing.T, ctx context.Context, towerURL, adminToken, label string) string {
 	t.Helper()
 	var out protocol.CreateTokenResponse

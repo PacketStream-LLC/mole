@@ -12,31 +12,22 @@ import (
 
 // negotiation is one side's view of an ICE handshake.
 type negotiation struct {
-	pc       *webrtc.PeerConnection
-	signaler Signaler
-	// peer is the agent id on the other end.
-	peer string
-	// sessionID scopes the candidate exchange for this handshake.
+	pc          *webrtc.PeerConnection
+	signaler    Signaler
+	peer        string
 	sessionID   string
 	remoteOffer string
-	// channel receives the data channel: the caller creates one up front, the callee
-	// gets one when OnDataChannel fires.
+	// channel receives the data channel: the caller creates one up front, the
+	// callee gets one when OnDataChannel fires.
 	channel chan *webrtc.DataChannel
 }
 
 func (n negotiation) offering() bool { return n.remoteOffer == "" }
 
-// negotiate runs the SDP and ICE exchange and returns a Session over the resulting
-// data channel.
-//
-// Signaling runs in its own goroutine for the whole handshake, deliberately. Waiting
-// for the data channel and processing signaling cannot be interleaved in one select:
-// the caller already holds its data channel before ICE connects, so a select would
-// take that branch immediately and then block waiting for an open that can never
-// happen, because the answer it needs is still sitting unread in the signaling queue.
-//
-// Both sides share this code because the halves are near-identical, which avoids the
-// classic bug where caller and callee drift apart.
+// negotiate runs the SDP and ICE exchange and returns a Session over the
+// resulting data channel. Signaling runs in its own goroutine: the caller holds
+// its data channel before ICE connects, so a single select would stop reading
+// signals and never see the answer it needs.
 func negotiate(ctx context.Context, n negotiation) (Session, error) {
 	msgs, release, err := n.signaler.Recv(n.peer, n.sessionID)
 	if err != nil {
@@ -47,10 +38,8 @@ func negotiate(ctx context.Context, n negotiation) (Session, error) {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 
-	// Buffer candidates discovered before the remote description is applied: pion
-	// emits them as soon as the local description is set, but a peer cannot accept any
-	// until it has our SDP. Dropping them would silently reduce connectivity to
-	// whatever candidates happened to arrive at a convenient moment.
+	// Hold candidates found before the peer has our SDP. pion emits them as soon
+	// as the local description is set, and the peer cannot accept any until then.
 	var (
 		mu       sync.Mutex
 		pending  []webrtc.ICECandidateInit
@@ -91,7 +80,7 @@ func negotiate(ctx context.Context, n negotiation) (Session, error) {
 		}
 	}
 
-	// Surface a failed connection instead of waiting out the deadline.
+	// Report a failed connection without waiting out the deadline.
 	failed := make(chan struct{})
 	var failOnce sync.Once
 	n.pc.OnConnectionStateChange(func(s webrtc.PeerConnectionState) {
@@ -164,8 +153,7 @@ func negotiate(ctx context.Context, n negotiation) (Session, error) {
 					if sig.Candidate == nil {
 						continue
 					}
-					// A rejected candidate is not fatal: ICE only needs one viable pair,
-					// so failing the handshake over one bad candidate would be worse.
+					// A rejected candidate is not fatal: ICE needs only one viable pair.
 					_ = n.pc.AddICECandidate(*sig.Candidate)
 				}
 			}
@@ -188,8 +176,7 @@ func negotiate(ctx context.Context, n negotiation) (Session, error) {
 		return nil, err
 	}
 
-	// The ICE caller drives the yamux client side and the answerer serves. One must be
-	// each, and the offer/answer roles are the only asymmetry available to decide it.
+	// The offerer is the yamux client and the answerer the server.
 	if n.offering() {
 		return ClientSession(conn)
 	}
@@ -232,10 +219,7 @@ func sendSignal(ctx context.Context, n negotiation, sig webrtcSignal) error {
 }
 
 // openDataChannel waits for the channel to open and returns it as a net.Conn.
-//
-// Detaching happens inside OnOpen because pion requires it there when
-// DetachDataChannels is enabled; detaching later logs a warning and risks losing
-// messages delivered in between.
+// pion requires the detach to happen inside OnOpen.
 func openDataChannel(
 	ctx context.Context,
 	pc *webrtc.PeerConnection,

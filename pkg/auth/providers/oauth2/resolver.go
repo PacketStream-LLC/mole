@@ -13,9 +13,8 @@ import (
 	"github.com/gofiber/fiber/v3"
 )
 
-// userInfoTTL bounds how long a userinfo response is reused. Opaque-token validation
-// costs a request to the issuer, so a short cache keeps the broker path usable; the
-// cost is that a revoked token stays usable for at most this long.
+// userInfoTTL bounds how long a userinfo response is reused, sparing a request to
+// the issuer per call. A revoked token stays usable for at most this long.
 const userInfoTTL = 30 * time.Second
 
 type cachedUserInfo struct {
@@ -23,8 +22,8 @@ type cachedUserInfo struct {
 	expires time.Time
 }
 
-// validator validates bearer tokens, by local JWT verification or by calling the
-// issuer's userinfo endpoint.
+// validator validates bearer tokens, by local JWT verification or the issuer's
+// userinfo endpoint.
 type validator struct {
 	cfg  Config
 	disc *discoverer
@@ -44,7 +43,6 @@ func newValidator(cfg Config) *validator {
 	}
 }
 
-// validate returns the claims for a bearer token.
 func (v *validator) validate(ctx context.Context, token string) (map[string]any, error) {
 	if v.cfg.Opaque {
 		return v.viaUserInfo(ctx, token)
@@ -56,9 +54,8 @@ func (v *validator) validate(ctx context.Context, token string) (map[string]any,
 	return c.All, nil
 }
 
-// viaUserInfo validates an opaque token by presenting it to the issuer. A successful
-// response means the issuer still considers the token valid, which is the only way to
-// check an opaque credential.
+// viaUserInfo validates an opaque token by presenting it to the issuer, the only way
+// to check one.
 func (v *validator) viaUserInfo(ctx context.Context, token string) (map[string]any, error) {
 	if hit, ok := v.cachedInfo(token); ok {
 		return hit, nil
@@ -95,8 +92,7 @@ func (v *validator) viaUserInfo(ctx context.Context, token string) (map[string]a
 		return nil, fmt.Errorf("oauth2: decode userinfo: %w", err)
 	}
 
-	// A required scope cannot be checked from userinfo unless the issuer echoes it;
-	// when it does, enforce it so the gate is not silently skipped in opaque mode.
+	// Userinfo carries the scope only when the issuer echoes it. Enforce it when it does.
 	if v.cfg.RequiredScope != "" {
 		if scope, ok := out["scope"].(string); ok {
 			if !contains(splitScope(scope), v.cfg.RequiredScope) {
@@ -138,9 +134,8 @@ func NewResolver(cfg Config) (auth.Resolver, error) {
 	return r, nil
 }
 
-// newResolver builds the resolver against an existing validator, so the provider can
-// share one validator (and its cache) between per-request resolution and browser
-// login identity resolution.
+// newResolver takes an existing validator so the provider can share it, and its
+// cache, with browser login.
 func newResolver(v *validator, cfg Config) (auth.Resolver, *validator) {
 	return func(c fiber.Ctx) (auth.Principal, error) {
 		token := auth.TokenFromRequest(c)
@@ -150,8 +145,7 @@ func newResolver(v *validator, cfg Config) (auth.Resolver, *validator) {
 
 		cl, err := v.validate(c.Context(), token)
 		if err != nil {
-			// The specific reason is deliberately not returned to the caller: it
-			// would tell an attacker which check failed.
+			// The reason is not returned: it would tell an attacker which check failed.
 			return auth.Principal{}, auth.ErrUnauthenticated
 		}
 
@@ -163,9 +157,8 @@ func newResolver(v *validator, cfg Config) (auth.Resolver, *validator) {
 	}, v
 }
 
-// principalFromClaims maps a validated claim set onto a Principal, shared by the
-// per-request resolver and the browser-login identity resolver so both read identity
-// the same way.
+// principalFromClaims maps validated claims onto a Principal, for the per-request
+// resolver and browser login alike.
 func principalFromClaims(cl map[string]any, cfg Config) (auth.Principal, error) {
 	owner := claimString(cl, cfg.ownerClaim())
 	if owner == "" {
@@ -207,8 +200,7 @@ func isAdmin(cl map[string]any, cfg Config) bool {
 			return value != nil
 		}
 	}
-	// A specific value is required: accept it in a scalar claim or in a list, since
-	// roles are commonly published either way.
+	// Accept the value in a scalar claim or in a list: roles are published either way.
 	if s, ok := value.(string); ok {
 		return s == cfg.AdminValue || contains(splitScope(s), cfg.AdminValue)
 	}

@@ -1,20 +1,13 @@
-// Command mockoidc is a minimal OIDC issuer for exercising the oauth2 auth provider.
-//
-// It implements just enough of the spec for mole's provider to work end to end:
-// discovery, a JWKS, an authorization endpoint that auto-approves, a token endpoint
-// implementing authorization_code + PKCE and client_credentials, and userinfo.
-//
-// It is a TEST FIXTURE and is deliberately unsuitable for anything else: it approves
-// every authorization request without authenticating a user, accepts any client id,
-// and mints a fresh signing key on every start. Those are the properties that make it
-// convenient for tests and unacceptable anywhere real, so it lives under test/ and is
-// never linked into a production image.
+// Command mockoidc is a minimal OIDC issuer for testing the oauth2 auth provider:
+// discovery, a JWKS, an auto-approving authorization endpoint, a token endpoint
+// (authorization_code + PKCE and client_credentials) and userinfo. It authenticates
+// nobody and accepts any client id, so it must not be used outside tests.
 //
 // Usage:
 //
 //	mockoidc -listen :9000 -issuer http://localhost:9000
 //
-// Mint a token directly (handy for scripted tests, no browser needed):
+// Mint a token directly, with no browser:
 //
 //	curl -s -X POST http://localhost:9000/token \
 //	  -d grant_type=client_credentials -d client_id=mole \
@@ -49,8 +42,8 @@ func main() {
 	flag.Parse()
 
 	if *issuer == "" {
-		// The issuer must match what clients use, because the provider checks that
-		// discovery and the iss claim agree with the configured issuer.
+		// The provider checks that discovery and the iss claim agree with the configured
+		// issuer.
 		*issuer = "http://localhost" + *listen
 	}
 
@@ -149,9 +142,8 @@ func (s *server) jwks(w http.ResponseWriter, _ *http.Request) {
 	}}})
 }
 
-// authorize auto-approves and redirects with a code. The "user" is whatever the
-// caller asks for via the sub parameter, defaulting to "alice": there is no login
-// here, which is the main reason this is a fixture and not an identity provider.
+// authorize approves without a login and redirects with a code. The user is the sub
+// parameter, defaulting to "alice".
 func (s *server) authorize(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	redirectURI := q.Get("redirect_uri")
@@ -216,8 +208,7 @@ func (s *server) tokenFromCode(w http.ResponseWriter, r *http.Request) {
 
 	s.mu.Lock()
 	pending, ok := s.codes[code]
-	// Codes are single-use: delete on redemption whether or not verification passes,
-	// so a captured code cannot be retried.
+	// Codes are single-use: delete on redemption whether or not verification passes.
 	delete(s.codes, code)
 	s.mu.Unlock()
 
@@ -263,8 +254,7 @@ func (s *server) issueToken(w http.ResponseWriter, subject, scope string, extra 
 	})
 }
 
-// userinfo echoes the claims of a presented token, so the provider's opaque-token
-// mode can be exercised against the same fixture.
+// userinfo echoes the claims of a presented token, for the provider's opaque-token mode.
 func (s *server) userinfo(w http.ResponseWriter, r *http.Request) {
 	raw := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
 	if raw == "" {
@@ -288,10 +278,8 @@ func (s *server) userinfo(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, claims)
 }
 
-// extraClaims lifts claim_<name>=<value> parameters into token claims, so a test can
-// exercise owner and admin claim mapping without the fixture knowing those names.
-// A value of "true"/"false" becomes a bool, and a comma-separated value becomes a
-// list, which covers how issuers usually publish roles.
+// extraClaims lifts claim_<name>=<value> parameters into token claims. "true" and "false"
+// become bools, and a comma-separated value becomes a list.
 func extraClaims(values url.Values) map[string]any {
 	out := map[string]any{}
 	for key, vals := range values {
@@ -352,7 +340,6 @@ func envDefault(key, fallback string) string {
 	return fallback
 }
 
-// sha256Sum is split out so the PKCE challenge computation reads clearly above.
 func sha256Sum(s string) []byte {
 	sum := sha256.Sum256([]byte(s))
 	return sum[:]

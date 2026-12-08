@@ -1,11 +1,6 @@
-// Credential storage for the admin UI.
-//
-// Tokens are held in memory and mirrored to sessionStorage so a page reload does
-// not force a new sign-in. sessionStorage rather than localStorage is deliberate:
-// the credential dies with the tab, which limits the window in which a stolen
-// token is useful. Note that any XSS in this app can still read it -- browsers
-// offer no storage that is readable by our JS but not by injected JS, so the real
-// mitigation is the CSP and keeping token lifetimes short.
+// Tokens are held in memory and mirrored to sessionStorage so a reload keeps the session.
+// sessionStorage, not localStorage, so the credential dies with the tab. XSS can still
+// read it; the mitigations are the CSP and short token lifetimes.
 
 const STORAGE_KEY = "mole.credentials";
 
@@ -16,9 +11,8 @@ export interface Credentials {
   expiresAt: number;
   refreshToken?: string;
   /**
-   * scopeHeaders are extra request headers this deployment requires, e.g. a
-   * project id for a project-scoped tower. The shared client attaches them without
-   * knowing what they mean, which is what keeps vendor concepts out of core.
+   * scopeHeaders are extra request headers this deployment requires, e.g. a project id
+   * for a project-scoped tower. The shared client attaches them without interpreting them.
    */
   scopeHeaders?: Record<string, string>;
 }
@@ -43,8 +37,7 @@ function load(): Credentials | null {
 export function getCredentials(): Credentials | null {
   const creds = load();
   if (!creds) return null;
-  // Expired credentials are worse than none: they produce confusing 401s instead
-  // of a clean redirect to sign-in.
+  // Expired credentials would produce 401s instead of a clean redirect to sign-in.
   if (creds.expiresAt <= Date.now()) {
     clearCredentials();
     return null;

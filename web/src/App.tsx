@@ -40,8 +40,8 @@ export function App() {
           <Route path="/clients" element={<ClientsPage />} />
           <Route path="/clients/:id" element={<ClientDetailPage />} />
           <Route path="/servers" element={<ServersPage />} />
-          {/* Registered unconditionally so a deep link explains itself; the page
-              reports why it is unavailable rather than redirecting silently. */}
+          {/* Registered unconditionally: the page reports why it is unavailable instead
+              of redirecting. */}
           <Route path="/users" element={<UsersPage />} />
           <Route path="/tokens" element={<TokensPage />} />
           <Route path="*" element={<Navigate to="/" replace />} />
@@ -52,12 +52,9 @@ export function App() {
 }
 
 /**
- * useSignOutWhenRejected returns to sign-in when the tower rejects our credential.
- *
- * A pasted token is not validated at sign-in -- nothing to validate it against until
- * a request is made -- so a mistyped or revoked one is stored and only fails later.
- * Without this, every page renders "unauthorized" alerts and the console looks broken
- * rather than unauthenticated, with no route back except a manual sign out.
+ * useSignOutWhenRejected returns to sign-in when the tower rejects the credential. A
+ * pasted token is not validated at sign-in, so a mistyped or revoked one only fails on
+ * a later request.
  */
 function useSignOutWhenRejected() {
   const { signedIn, signOutRejected } = useAuth();
@@ -79,11 +76,8 @@ function useSignOutWhenRejected() {
 }
 
 /**
- * Shell is the persistent frame: a collapsible sidebar, a header naming the current
- * page, and the routed page itself.
- *
- * The sidebar collapses to icons rather than sliding away entirely, so the nav counts
- * that say something needs attention stay on screen at narrow widths.
+ * Shell is the persistent frame: sidebar, header and the routed page. The sidebar
+ * collapses to icons so the nav counts stay on screen at narrow widths.
  */
 function Shell() {
   return (

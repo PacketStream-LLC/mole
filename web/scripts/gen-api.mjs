@@ -1,9 +1,6 @@
-// Generates src/api/schema.d.ts from the tower's own OpenAPI document.
-//
-// The spec is dumped straight from the Go binary (`mole-server tower openapi`)
-// rather than fetched over HTTP, so codegen needs no running tower, no database and
-// no credentials. That also means the types the UI compiles against are the ones
-// the server actually serves: if a handler's shape changes, `npm run build` fails.
+// Generates src/api/schema.d.ts from the tower's OpenAPI document. The spec is dumped
+// from the Go binary (`mole-server tower openapi`), so codegen needs no running tower,
+// database or credentials.
 import { execFileSync } from "node:child_process";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";

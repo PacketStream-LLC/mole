@@ -94,7 +94,7 @@ func TestTrafficReportIsAttributedFromTheLedger(t *testing.T) {
 	}
 }
 
-// A resent report -- its acknowledgement was lost -- is acknowledged again but counted
+// A resent report, whose acknowledgement was lost, is acknowledged again but counted
 // once. A session the tower has forgotten is still kept, attributed by its tunnel.
 func TestTrafficReportDeduplicatesAndFallsBackToTheTunnel(t *testing.T) {
 	s, sink := newTrafficTestTower(t)

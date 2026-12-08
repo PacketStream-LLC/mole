@@ -14,20 +14,12 @@ import (
 
 func init() { Register(&wsTransport{}) }
 
-// dataPath is the HTTP path this transport speaks over.
-//
-// It is unexported and not configurable. The listener puts it into the URL it
-// advertises and the dialer gets that URL back verbatim, so the two agree because
-// one type owns both. Exposing it would let a listener change a value the dialer
-// could only guess at.
-//
-// It also has no equivalent in the other transports -- raw TCP has no path, WebRTC
-// has no URL -- which is exactly why it belongs here and not in any shared type.
+// dataPath is the HTTP path this transport serves. The listener puts it in the
+// URL it advertises, so the dialer never needs to know it.
 const dataPath = "/data"
 
-// upgrader accepts inbound tunnel websockets. Origin checks are skipped: this is
-// a machine-to-machine endpoint authorized by the per-session ticket in the
-// StreamHello, not a browser endpoint relying on same-origin.
+// upgrader skips origin checks: this endpoint is authorized by the per-session
+// ticket in the StreamHello, not by same-origin.
 var upgrader = websocket.Upgrader{
 	CheckOrigin:      func(r *http.Request) bool { return true },
 	HandshakeTimeout: 10 * time.Second,
@@ -36,11 +28,6 @@ var upgrader = websocket.Upgrader{
 const maxFrame = 1 << 20
 
 // wsTransport carries a yamux session over a websocket.
-//
-// The universal baseline: it works anywhere plain HTTP does, so it survives reverse
-// proxies, PaaS ingress and restrictive egress filtering. That reach is its whole
-// value, and it costs an HTTP upgrade plus per-frame headers and client->server
-// masking -- so it is ranked last, after the transports that need less of the network.
 type wsTransport struct{}
 
 func (t *wsTransport) Name() string { return NameWebSocket }
@@ -71,8 +58,6 @@ func (t *wsTransport) Listen(cfg ListenConfig) (Listener, error) {
 		tcp:      tcp,
 		sessions: make(chan Session, 16),
 		done:     make(chan struct{}),
-		// The transport composes its own address: scheme and path included, because
-		// only it knows they are needed.
 		endpoint: Endpoint{Transport: NameWebSocket, Address: address},
 		router:   cfg.DataRouter,
 		trusted:  cfg.TrustedProxies,
@@ -107,8 +92,7 @@ func validateWebSocketAddress(address string) error {
 	return nil
 }
 
-// Dial takes the URL a wsListener advertised and uses it as-is. No signaling is
-// involved: the address is enough to connect.
+// Dial uses the URL a wsListener advertised as it is.
 func (t *wsTransport) Dial(ctx context.Context, cfg DialConfig) (Session, error) {
 	ws, _, err := websocket.DefaultDialer.DialContext(ctx, cfg.Address, nil)
 	if err != nil {
@@ -118,8 +102,7 @@ func (t *wsTransport) Dial(ctx context.Context, cfg DialConfig) (Session, error)
 	return ClientSession(NewWSNetConn(ws))
 }
 
-// wsListener adapts the HTTP server's callback model to the Accept model every
-// transport presents, so callers treat them alike.
+// wsListener turns the HTTP server's callbacks into the Accept model.
 type wsListener struct {
 	tcp      net.Listener
 	srv      *http.Server
@@ -145,8 +128,8 @@ func (l *wsListener) handle(w http.ResponseWriter, r *http.Request) {
 		_ = ws.Close()
 		return
 	}
-	// Never block the HTTP handler indefinitely: if the owner stopped accepting,
-	// drop the session rather than leaking this goroutine.
+	// If the owner stopped accepting, drop the session rather than block the
+	// handler forever.
 	select {
 	case l.sessions <- sess:
 	case <-l.done:

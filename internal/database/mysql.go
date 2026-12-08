@@ -6,22 +6,14 @@ import (
 	"strings"
 )
 
-// mysqlDSN converts the URL form of a MySQL DSN into the Go form its driver
-// requires, given everything after "mysql://".
+// mysqlDSN converts the URL form of a MySQL DSN, given everything after "mysql://",
+// into the "user:pass@tcp(host:port)/db?params" form its driver requires. Three
+// parameters are set unless the caller overrides them:
 //
-// The driver takes "user:pass@tcp(host:port)/db?params" rather than a URL, so a
-// mysql:// URL cannot be passed through. Accepting the URL form anyway is
-// deliberate: every other engine here is configured with one, and Postgres and
-// MariaDB sitting side by side in a compose file should not need two DSN grammars.
-//
-// Three parameters are set unless the caller overrides them. They are not stylistic:
-//
-//	parseTime=true    without it, DATETIME scans into []byte instead of time.Time
-//	                  and every timestamp field fails to scan.
-//	loc=UTC           timestamps are stored UTC; without this the driver interprets
-//	                  them in the server's local zone and silently shifts them.
-//	charset=utf8mb4   utf8 in MySQL is a three-byte subset that cannot store
-//	                  four-byte characters, so a tunnel named with an emoji errors.
+//	parseTime=true    without it DATETIME scans into []byte and every timestamp fails.
+//	loc=UTC           timestamps are stored UTC; without it the driver reads them in
+//	                  the server's local zone.
+//	charset=utf8mb4   MySQL's utf8 cannot store four-byte characters such as emoji.
 func mysqlDSN(rest string) (string, error) {
 	u, err := url.Parse("mysql://" + rest)
 	if err != nil {
@@ -53,8 +45,7 @@ func mysqlDSN(rest string) (string, error) {
 
 	var cred string
 	if u.User != nil {
-		// Re-encoded rather than passed through: the driver parses this itself and
-		// does not URL-decode, so a percent-escaped password would arrive wrong.
+		// The driver does not URL-decode, so a percent-escaped password is decoded here.
 		name := u.User.Username()
 		if pass, ok := u.User.Password(); ok {
 			cred = name + ":" + pass + "@"

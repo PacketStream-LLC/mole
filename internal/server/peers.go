@@ -16,23 +16,18 @@ import (
 )
 
 // Servers may share one public URL behind a load balancer. Each advertises that URL
-// with its own id in the "server" query parameter, so the address a client is given
-// still names exactly one server; the balancer just cannot route on it. Whichever
-// server the connection lands on forwards it to the named one over its peer URL, so
-// the tower keeps placing clients on the server it chose and nothing above the
-// websocket changes.
+// with its own id in the "server" query parameter, and whichever server a connection
+// lands on forwards it to the named one over its peer URL.
 const (
 	serverParam = "server"
-	// forwardedHeader marks a connection one server already forwarded. A second hop
-	// would mean two servers disagree about who holds an id, so it is refused rather
-	// than bounced around.
+	// forwardedHeader marks a connection one server already forwarded. A second hop would
+	// mean two servers disagree about who holds an id, so it is refused.
 	forwardedHeader = "X-Mole-Forwarded-By"
-	// peerRefreshEvery bounds how often an unknown server id sends this server back to
-	// the tower, so a client retrying a stale address cannot turn into a request storm.
+	// peerRefreshEvery limits how often an unknown server id sends this server back to the
+	// tower, so a client retrying a stale address cannot cause a request storm.
 	peerRefreshEvery = time.Second
 )
 
-// withServerID returns the advertised URL with this server's id attached.
 func withServerID(advertised, id string) (string, error) {
 	u, err := url.Parse(advertised)
 	if err != nil {
@@ -44,12 +39,11 @@ func withServerID(advertised, id string) (string, error) {
 	return u.String(), nil
 }
 
-// peerRouter forwards websocket data connections addressed to another server.
 type peerRouter struct {
 	self string
 	rest *towerclient.REST
-	// proxyProtocol says peers' websocket listeners require a PROXY protocol header,
-	// so a forward must write one; transport is what does it.
+	// proxyProtocol says peers' websocket listeners require a PROXY protocol header, so a
+	// forward must write one.
 	proxyProtocol bool
 	transport     http.RoundTripper
 
@@ -66,15 +60,13 @@ func newPeerRouter(self string, rest *towerclient.REST, proxyProtocol bool) *pee
 	return p
 }
 
-// forwardOrigin is the client a forwarded request is for, carried to the dialer that
-// writes the peer's PROXY header.
+// forwardOrigin is the client a forwarded request is for.
 type forwardOrigin struct{ src, dst netip.AddrPort }
 
 type forwardOriginKey struct{}
 
 // proxyHeaderTransport dials a peer and writes a PROXY protocol header naming the
-// client before the request, as the load balancer in front of every server would.
-// Connections are never reused: each one's header names one client.
+// client before the request. Connections are never reused: each header names one client.
 func proxyHeaderTransport() http.RoundTripper {
 	var d net.Dialer
 	return &http.Transport{
@@ -94,9 +86,7 @@ func proxyHeaderTransport() http.RoundTripper {
 	}
 }
 
-// route handles a data request addressed to another server and reports whether it
-// did. A request for this server, or for no server in particular, is left to the
-// local listener.
+// route handles a data request addressed to another server and reports whether it did.
 func (p *peerRouter) route(w http.ResponseWriter, r *http.Request) bool {
 	target := r.URL.Query().Get(serverParam)
 	if target == "" || target == p.self {
@@ -108,8 +98,7 @@ func (p *peerRouter) route(w http.ResponseWriter, r *http.Request) bool {
 	}
 	peer, ok := p.lookup(r.Context(), target)
 	if !ok {
-		// Gone, most likely restarted under a new id. The client re-discovers and
-		// tries a server that exists.
+		// Most likely restarted under a new id. The client re-discovers.
 		http.Error(w, "unknown server "+target, http.StatusNotFound)
 		return true
 	}
@@ -121,8 +110,8 @@ func (p *peerRouter) route(w http.ResponseWriter, r *http.Request) bool {
 			pr.Out.URL.RawQuery = r.URL.RawQuery
 			pr.Out.Host = peer.Host
 			pr.Out.Header.Set(forwardedHeader, p.self)
-			// Keep the client: the peer sees this server, not whoever reached it.
-			// Through X-Forwarded-For, for a peer that trusts this server as a proxy...
+			// The peer sees this server, not the client, so pass the client on through
+			// X-Forwarded-For, for a peer that trusts this server as a proxy...
 			pr.Out.Header["X-Forwarded-For"] = pr.In.Header["X-Forwarded-For"]
 			pr.SetXForwarded()
 			// ...and through a PROXY header, for one whose listener requires it.
@@ -147,7 +136,6 @@ func (p *peerRouter) route(w http.ResponseWriter, r *http.Request) bool {
 	return true
 }
 
-// lookup returns a peer's URL, asking the tower when it is not known yet.
 func (p *peerRouter) lookup(ctx context.Context, id string) (*url.URL, bool) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -183,7 +171,7 @@ func (p *peerRouter) forget(id string) {
 }
 
 // peerHTTPURL turns an announced ws(s):// peer URL into the http(s):// URL a reverse
-// proxy dials; the upgrade itself is forwarded as a header.
+// proxy dials.
 func peerHTTPURL(raw string) (*url.URL, bool) {
 	if raw == "" {
 		return nil, false

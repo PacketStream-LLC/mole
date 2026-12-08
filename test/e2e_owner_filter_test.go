@@ -11,9 +11,8 @@ import (
 	"github.com/PacketStream-LLC/mole/pkg/tower"
 )
 
-// TestListFilterByOwner verifies owner_id narrows the client and tunnel listings: an
-// admin sees exactly one owner's resources, and an owner-scoped caller can never use
-// the filter to see another owner's.
+// TestListFilterByOwner checks that owner_id narrows the client and tunnel listings for
+// an admin, and that an owner-scoped caller cannot use it to see another owner's.
 func TestListFilterByOwner(t *testing.T) {
 	t.Parallel()
 	const tokenA, tokenB = "owner-a-token", "owner-b-token"
@@ -69,7 +68,6 @@ func TestListFilterByOwner(t *testing.T) {
 		t.Fatalf("admin tunnels for project-a: %+v, want only %s", got, tunnelA)
 	}
 
-	// An owner filtering by its own owner sees its own resources.
 	if got := listClients(tokenA, "?owner_id=project-a"); len(got) != 1 {
 		t.Fatalf("owner A clients for its own project: %d, want 1", len(got))
 	}

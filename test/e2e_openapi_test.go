@@ -1,15 +1,7 @@
 package e2e
 
-// The OpenAPI document must describe every route the tower serves.
-//
-// The UI generates its API client from this document, so a route missing from it is a
-// route the console cannot call -- and nothing else catches that. It does not fail a
-// build, it does not fail a handler test; the endpoint simply is not in the generated
-// types, and the feature looks unimplemented.
-//
-// That is exactly what happened: the live app and the document were built from two
-// separate lists of route groups, and tunnel and token management were registered on one
-// but not the other.
+// The OpenAPI document must describe every route the tower serves: the UI generates its
+// API client from it, and nothing else catches a missing route.
 
 import (
 	"encoding/json"
@@ -35,11 +27,9 @@ func openAPIPaths(t *testing.T, doc []byte) map[string]map[string]any {
 	return parsed.Paths
 }
 
-// Every route group the tower serves must appear in the document it publishes.
-//
-// The list is explicit rather than derived: deriving it from the same registration
-// function the document uses would make the test pass by construction, which is the
-// tautology that let this break in the first place.
+// Every route group the tower serves must appear in the document it publishes. The list
+// is explicit: deriving it from the registration the document uses would make the test
+// pass by construction.
 func TestOpenAPIDescribesEveryRouteGroup(t *testing.T) {
 	t.Parallel()
 	doc, err := tower.OpenAPI()
@@ -81,8 +71,7 @@ func TestOpenAPIDescribesEveryRouteGroup(t *testing.T) {
 	}
 }
 
-// The document a RUNNING tower serves must match the one the generator dumps, or the
-// UI's types describe a different API than the one answering its requests.
+// The document a running tower serves must match the one the generator dumps.
 func TestServedOpenAPIMatchesTheDump(t *testing.T) {
 	t.Parallel()
 	towerURL := startTower(t, config.TowerConfig{BootstrapToken: "test-token"})

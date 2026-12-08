@@ -65,14 +65,9 @@ func waitReachable(t *testing.T, addr string) {
 	t.Fatalf("address %s not reachable in time", addr)
 }
 
-// TestEndToEnd verifies a byte round-trip from an SDK consumer to an exporting client
-// that LISTENS ON NOTHING.
-//
-// This is the case the old design could not express. The exporting client below has no
-// listen address, no public IP and no reachable port -- exactly the situation of an
-// agent behind NAT, in a container, or on a laptop. It becomes reachable purely by
-// dialing the server and holding that session open, and the server opens a stream back
-// down it when the consumer arrives. The tower carries no bytes.
+// TestEndToEnd round-trips bytes from an SDK consumer to an exporting client that has no
+// listen address. The client becomes reachable by dialing the server and holding that
+// session open; the tower carries no bytes.
 func TestEndToEnd(t *testing.T) {
 	const bootstrapToken = "test-token"
 	echoAddr := startEchoServer(t)
@@ -80,7 +75,6 @@ func TestEndToEnd(t *testing.T) {
 	towerURL := "http://" + towerAddr
 	dir := t.TempDir()
 
-	// 1. Start the tower.
 	srv, err := tower.New(config.TowerConfig{
 		Listen:         towerAddr,
 		Database:       filepath.Join(dir, "tower.db"),
@@ -96,8 +90,7 @@ func TestEndToEnd(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
-	// 2. Start a server. It is the only component that listens, so it is what both the
-	// exporter and the consumer dial out to.
+	// The server is the only component that listens.
 	srvCfg := config.ServerConfig{
 		TowerURL:  towerURL,
 		Token:     bootstrapToken,
@@ -108,14 +101,7 @@ func TestEndToEnd(t *testing.T) {
 	agent := server.New(srvCfg)
 	go func() { _ = agent.Run(ctx) }()
 
-	// 3. Provision an "echo" tunnel on the tower and start the client that serves it.
-	//
-	// The tunnel is defined against the client's tower-issued id, so the client is
-	// told what to serve rather than declaring it.
-	//
-	// Note what is NOT set: no listen address, no public IP. There is no such field on
-	// a ClientConfig, which is the point of this test -- under the old design this
-	// client would have had to advertise a port for the consumer to dial.
+	// The tunnel is defined on the tower against the client's tower-issued id.
 	exportCfg := config.ClientConfig{
 		TowerURL:  towerURL,
 		Token:     bootstrapToken,
@@ -126,13 +112,11 @@ func TestEndToEnd(t *testing.T) {
 	c := client.New(exportCfg)
 	go func() { _ = c.Run(ctx) }()
 
-	// 4. Connect an SDK consumer (client role) and find the tunnel.
 	consumer := dialClient(t, ctx, towerURL, bootstrapToken, filepath.Join(dir, "consumer.state.json"))
 	defer consumer.Close()
 
 	tunnelID := waitForTunnel(t, ctx, consumer, "echo")
 
-	// 5. Dial the tunnel and round-trip bytes through the echo server.
 	conn := dialTunnel(t, ctx, consumer, tunnelID)
 	defer conn.Close()
 

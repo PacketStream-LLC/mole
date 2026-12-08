@@ -15,19 +15,15 @@ import (
 	"github.com/PacketStream-LLC/mole/pkg/tower"
 )
 
-// externalStore is a stand-in for a vendor ownership store backed by an external
-// authorization service: the resource -> owner relation lives entirely in its own
-// state, never in the tower's owner_id columns. It exists to prove the seam is
-// genuinely replaceable, i.e. that the tower asks the store rather than querying
-// its own tables.
+// externalStore stands in for a vendor ownership store: the resource -> owner relation
+// lives in its own state, never in the tower's owner_id columns.
 type externalStore struct {
 	mu sync.Mutex
 	// owners maps "<kind>/<id>" to the owning owner id.
 	owners map[string]string
 	// names maps a client id to its name, for search filtering.
 	names map[string]string
-	// calls counts the ownership questions asked, proving the tower routes
-	// through this store instead of its own database.
+	// calls counts the ownership questions the tower asked this store.
 	calls int
 }
 
@@ -43,8 +39,7 @@ func (s *externalStore) Register(_ context.Context, r ownership.Resource) error 
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	// A tunnel inherits its owner from the client that exports it, which this
-	// store flattens at registration time.
+	// A tunnel inherits its owner from the client that exports it.
 	owner := r.OwnerID
 	if r.Kind == ownership.KindTunnel && r.Parent != nil {
 		if parentOwner, ok := s.owners[key(r.Parent.Kind, r.Parent.ID)]; ok {
@@ -106,10 +101,9 @@ func (s *externalStore) callCount() int {
 
 var _ ownership.Store = (*externalStore)(nil)
 
-// TestExternalOwnershipStore verifies the ownership seam: with a vendor store
-// injected, the tower records resources there and enforces reach from it, while
-// the tower's own owner_id columns are never consulted. Owner isolation must hold
-// exactly as it does with the default store.
+// TestExternalOwnershipStore checks that with a vendor store injected, the tower records
+// resources there and enforces reach from it, with the same owner isolation as the
+// default store.
 func TestExternalOwnershipStore(t *testing.T) {
 	t.Parallel()
 	const tokenA, tokenB = "owner-a-token", "owner-b-token"
@@ -127,7 +121,6 @@ func TestExternalOwnershipStore(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
-	// The exporting client has no listen address, so a server is what carries the bytes.
 	startServerAgent(t, ctx, towerURL, serverAdminToken, "server")
 	startExporter(t, ctx, towerURL, tokenA, "exporter-a", echoAddr, "")
 
@@ -142,13 +135,11 @@ func TestExternalOwnershipStore(t *testing.T) {
 		t.Fatal("tower never consulted the injected ownership store")
 	}
 
-	// The owner reaches its own tunnel through the external store.
 	if _, err := consumerA.GetTunnel(ctx, tunnelID); err != nil {
 		t.Fatalf("owner A GetTunnel: %v", err)
 	}
 
-	// A different owner must not, even though both rows live in the same tower
-	// database with the same owner_id column semantics.
+	// A different owner must not reach it.
 	consumerB := connectSDK(t, ctx, molesdk.Options{
 		TowerURL: towerURL, Token: tokenB,
 		StateFile: filepath.Join(t.TempDir(), "consumer-b.json"),
@@ -160,7 +151,7 @@ func TestExternalOwnershipStore(t *testing.T) {
 		t.Fatalf("expected 404 for owner B, got: %v", err)
 	}
 
-	// Tunnel reach is gated by the same store.
+	// Dialing is gated by the same store.
 	conn := dialTunnel(t, ctx, consumerA, tunnelID)
 	defer conn.Close()
 	roundTrip(t, conn, []byte("hello through external ownership"))

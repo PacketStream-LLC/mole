@@ -9,8 +9,6 @@ import (
 	"gorm.io/gorm"
 )
 
-// openDB opens the tower's database and runs its migrations.
-//
 // The engine comes from the DSN: a bare path is SQLite, and postgres:// or mysql://
 // selects a server engine. See internal/database.
 func openDB(dsn string) (*gorm.DB, error) {

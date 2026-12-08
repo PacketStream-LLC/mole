@@ -1,10 +1,6 @@
 /**
- * followSystemColorScheme keeps the `.dark` class in step with the operator's OS.
- *
- * shadcn's tokens key off a class rather than a media query, but the console has no
- * theme toggle on purpose: a preference we own is a preference we then have to
- * persist, sync across tabs, and explain. The OS already knows, so this bridges the
- * media query to the class and stops there.
+ * followSystemColorScheme keeps the `.dark` class in step with the OS. shadcn's tokens
+ * key off a class, not a media query, and the console has no theme toggle of its own.
  */
 export function followSystemColorScheme(): () => void {
   const query = window.matchMedia("(prefers-color-scheme: dark)");

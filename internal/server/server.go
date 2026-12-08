@@ -1,14 +1,7 @@
-// Package server implements the mole server agent. A server is deployment
-// infrastructure, registered with an ADMIN token, which is what lets it reach tunnels
-// across every owner. It can consume tunnels via the public SDK and optionally
-// auto-export every reachable tunnel into a directory as Unix domain sockets.
-//
-// This is the ONLY role that listens, because it is the only one with a routable
-// address. dataplane.go implements that data plane: exporting clients dial in and hold
-// their sessions open, consumers dial in and present a tower-issued ticket, and the
-// server bridges a consumer's stream onto a stream it opens back down the exporter's
-// held session. Neither end ever accepts an inbound connection, so both work from
-// behind NAT, and the tower carries no bytes.
+// Package server implements the mole server agent: the only role that listens. Clients
+// and consumers dial in and the server bridges their streams, so neither end needs a
+// routable address. It registers with an admin token, which lets it reach every owner's
+// tunnels, and can auto-export them into a directory as Unix sockets.
 package server
 
 import (
@@ -32,8 +25,7 @@ import (
 // Server is a running server agent.
 type Server struct {
 	cfg config.ServerConfig
-	// authorize, when set, authorizes every tower request instead of the static
-	// token. It mirrors client.NewWithAuthorizer.
+	// authorize, when set, authorizes every tower request instead of the static token.
 	authorize auth.AuthorizeHook
 
 	client  *agent.Agent
@@ -42,13 +34,8 @@ type Server struct {
 	traffic *trafficReporter
 }
 
-// New creates a server agent from config, authorizing tower requests with the
-// configured static bearer token.
-//
-// Auto-export is configuration (cfg.AutoExport / cfg.ExportDir) rather than arguments:
-// it was flag-only, which meant a compose or systemd deployment -- the way a server is
-// actually run -- could not turn it on at all, while PRODUCT.md has a server exporting
-// tunnels as Unix sockets unconditionally.
+// New creates a server agent that authorizes tower requests with the configured static
+// bearer token.
 func New(cfg config.ServerConfig) *Server {
 	return &Server{
 		cfg:  cfg,
@@ -58,19 +45,14 @@ func New(cfg config.ServerConfig) *Server {
 
 // NewWithAuthorizer creates a server agent that authorizes every tower request via the
 // given hook, for deployments whose credentials are not a static token.
-//
-// It exists for the same reason client.NewWithAuthorizer does, and matters more now:
-// a server is required for ANY tunnel to carry bytes, so a deployment with hook-based
-// auth that could not run one could not run mole at all.
 func NewWithAuthorizer(cfg config.ServerConfig, authorize auth.AuthorizeHook) *Server {
 	n := New(cfg)
 	n.authorize = authorize
 	return n
 }
 
-// hello is what the server registers with the tower. It lists what the server can
-// dial, which is how the tower picks the transport one server forwards to another
-// over -- so a server that keeps WebRTC away from other servers leaves it out.
+// hello lists what the server can dial. The tower picks the transport one server
+// forwards to another over from it, so a server keeping WebRTC away from peers omits it.
 func (n *Server) hello() towerclient.HelloInfo {
 	dialable := transport.Available()
 	if !n.cfg.WebRTCPeerEnabled() {
@@ -79,16 +61,12 @@ func (n *Server) hello() towerclient.HelloInfo {
 	return towerclient.HelloInfo{Transports: dialable}
 }
 
-// Run connects the server to the tower and, if auto-export is enabled, maintains a
-// directory of UDS exports for every reachable tunnel until ctx is cancelled. It
-// always serves the tunnel listener, which is what every tunnel's two ends dial into.
-//
-// Registration requires an ADMIN token (see `mole-server tokens add --admin`), which
-// is also what gives the server reach across owners.
+// Run connects the server to the tower and serves the tunnel listener until ctx is
+// cancelled. With auto-export enabled it also maintains a directory of UDS exports for
+// every reachable tunnel. Registration requires an admin token.
 func (n *Server) Run(ctx context.Context) error {
-	// Connect BEFORE opening listeners: a signaling-based transport advertises this
-	// agent's id as its address, and only the tower can issue that id. So the order is
-	// sign in, open listeners with the resulting identity, then announce them.
+	// Connect before opening listeners: a signaling-based transport advertises this
+	// agent's id as its address, and only the tower can issue that id.
 	authorize := n.authorize
 	if authorize == nil {
 		authorize = auth.BearerAuthorizer(n.cfg.Token)
@@ -112,12 +90,11 @@ func (n *Server) Run(ctx context.Context) error {
 	if err := client.Open(ctx, n.hello(), handlers); err != nil {
 		return fmt.Errorf("connect server: %w", err)
 	}
-	// The data plane needs this server's own id to refuse forwarding a session back to
-	// itself, which only the tower can issue.
+	// The data plane needs this server's id to refuse forwarding a session to itself.
 	n.data.setServerID(client.ID())
 
-	// The advertised URL names this server, so it still reaches exactly this server
-	// when several share it behind a load balancer: the one it lands on forwards it.
+	// The advertised URL names this server, so it reaches this server even when several
+	// share the URL behind a load balancer: the one it lands on forwards it.
 	advertise := n.cfg.WSAdvertiseURL
 	if advertise != "" {
 		if advertise, err = withServerID(advertise, client.ID()); err != nil {
@@ -155,8 +132,7 @@ func (n *Server) Run(ctx context.Context) error {
 	}
 	defer n.data.stop()
 
-	// Tell the tower where this server can be reached. Until this lands the server is
-	// connected but not selectable, which is correct -- it has nothing to offer yet.
+	// Until the announce lands the server is connected but not selectable.
 	allowIngress := n.cfg.IngressAllowed()
 	announce := protocol.AnnouncePayload{
 		Endpoints:    ingressEndpoints(lns.Endpoints, allowIngress),
@@ -169,7 +145,7 @@ func (n *Server) Run(ctx context.Context) error {
 	}
 	n.client = client
 	defer client.Close()
-	// Registered and announced: the tower can now send this server new work.
+	// The tower can now send this server new work.
 	n.health.ready.Store(true)
 
 	n.traffic = newTrafficReporter(n.data.traffic, func(ctx context.Context, report protocol.TrafficReportPayload) error {
@@ -177,14 +153,10 @@ func (n *Server) Run(ctx context.Context) error {
 		return err
 	})
 
-	// Rejoin if the tower drops this server's RPC channel.
-	//
-	// A drop is usually brief -- a network blip, the tower restarting -- and the exporter
-	// sessions and listeners here are unaffected by it, so the server reconnects under
-	// the same identity and re-announces. It stops only when it cannot: the tower no
-	// longer lists it (it was deleted, or reaped after too long away), or the reconnect
-	// window ran out. Carrying on then would mean serving an identity the tower no
-	// longer knows; exiting hands that to the supervisor, which starts a fresh one.
+	// Rejoin if the tower drops the RPC channel. Exporter sessions and listeners survive a
+	// drop, so the server reconnects under the same identity and re-announces. It exits
+	// when the tower no longer lists it or the reconnect window ran out, so the supervisor
+	// starts a fresh one.
 	runCtx, stop := context.WithCancel(context.Background())
 	defer stop()
 	interval := time.Duration(n.cfg.TrafficReport)
@@ -216,8 +188,8 @@ func (n *Server) Run(ctx context.Context) error {
 		select {
 		case <-ctx.Done():
 			n.drain(client)
-			// Stop before deregistering: deleting the row closes this server's RPC
-			// socket, which is not the tower dropping it unexpectedly.
+			// Stop before deregistering: deleting the row closes this server's RPC socket, and
+			// that must not be taken for the tower dropping it.
 			stop()
 			if n.cfg.Ephemeral {
 				n.deregister(client)
@@ -231,8 +203,7 @@ func (n *Server) Run(ctx context.Context) error {
 	}()
 
 	if !n.cfg.ExportsEnabled() {
-		// Without auto-export the server stays connected so its identity, RPC
-		// channel and tunnel listener remain available to consumers.
+		// Without auto-export the server stays connected to keep serving consumers.
 		<-runCtx.Done()
 		return nil
 	}
@@ -241,16 +212,12 @@ func (n *Server) Run(ctx context.Context) error {
 }
 
 // drainSettle is the least time a draining server waits before it may close, so the
-// exporters it evicted have time to attach elsewhere and stop sending it new streams.
+// exporters it evicted have time to attach elsewhere.
 const drainSettle = 2 * time.Second
 
-// drain hands this server's work to the others before it stops.
-//
-// The tower is asked to stop selecting this server and to move the clients attached to
-// it; they re-attach elsewhere before letting go (make-before-break), so new streams
-// go to the other servers. Streams already flowing here keep flowing: the server waits
-// for them to finish, up to DrainTimeout, and only then closes the exporter sessions.
-// A server that is the last one standing simply keeps serving until the deadline.
+// drain asks the tower to stop selecting this server and to move its clients, which
+// re-attach elsewhere before letting go. Streams already flowing are waited on up to
+// DrainTimeout, and only then are the exporter sessions closed.
 func (n *Server) drain(client *agent.Agent) {
 	n.health.ready.Store(false)
 
@@ -268,8 +235,7 @@ func (n *Server) drain(client *agent.Agent) {
 	n.awaitStreams(timeout)
 
 	closed := n.data.evictExporters()
-	// The last report goes out while the RPC channel is still open, so the bytes of
-	// the streams that just finished, or were cut, reach the tower.
+	// The last report goes out while the RPC channel is still open.
 	flushCtx, cancelFlush := context.WithTimeout(context.Background(), trafficReportTimeout)
 	n.traffic.flush(flushCtx)
 	cancelFlush()
@@ -278,8 +244,7 @@ func (n *Server) drain(client *agent.Agent) {
 }
 
 // rejoin reopens the RPC channel after a drop and re-announces, reporting whether it
-// managed to. The server is not ready while it is away, so a load balancer stops
-// sending it new connections; the ones it already carries keep flowing.
+// managed to. The server is not ready while it is away.
 func (n *Server) rejoin(ctx context.Context, client *agent.Agent, handlers towerclient.Handlers, announce protocol.AnnouncePayload) bool {
 	n.health.ready.Store(false)
 	window := time.Duration(n.cfg.Reconnect)
@@ -314,7 +279,7 @@ func (n *Server) rejoin(ctx context.Context, client *agent.Agent, handlers tower
 }
 
 // forgotten reports whether the tower answered and does not list this server. An
-// unreachable tower is not an answer, so it reports false and the caller keeps trying.
+// unreachable tower is not an answer, so it reports false.
 func (n *Server) forgotten(ctx context.Context, client *agent.Agent) bool {
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
@@ -330,9 +295,8 @@ func (n *Server) forgotten(ctx context.Context, client *agent.Agent) bool {
 	return true
 }
 
-// deregister deletes an ephemeral server's own row once it has drained, so the fleet
-// lists only servers that are running. Failing is not fatal: the tower reaps the row
-// when its lease lapses.
+// deregister deletes an ephemeral server's own row once it has drained. Failing is not
+// fatal: the tower reaps the row when its lease lapses.
 func (n *Server) deregister(client *agent.Agent) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
@@ -341,8 +305,6 @@ func (n *Server) deregister(client *agent.Agent) {
 	}
 }
 
-// awaitStreams waits, after a short settle, until no stream is flowing or the timeout
-// passes.
 func (n *Server) awaitStreams(timeout time.Duration) {
 	start := time.Now()
 	deadline := start.Add(timeout)
@@ -359,7 +321,6 @@ func (n *Server) awaitStreams(timeout time.Duration) {
 	}
 }
 
-// exportDir is where this server's export sockets go, defaulting when unset.
 func (n *Server) exportDir() string {
 	if n.cfg.ExportDir != "" {
 		return n.cfg.ExportDir
@@ -367,9 +328,8 @@ func (n *Server) exportDir() string {
 	return config.DefaultServerExportDir()
 }
 
-// ingressEndpoints returns the endpoints a server advertises. Without ingress every
-// one of them is for servers alone, so no client is handed it even by a tower that
-// predates AnnouncePayload.AllowIngress.
+// ingressEndpoints marks every endpoint as servers-only when ingress is off, so no
+// client is handed one even by a tower that predates AnnouncePayload.AllowIngress.
 func ingressEndpoints(eps []protocol.Endpoint, allowIngress bool) []protocol.Endpoint {
 	if allowIngress {
 		return eps

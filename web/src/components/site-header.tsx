@@ -14,12 +14,8 @@ const titles: Record<string, string> = {
 };
 
 /**
- * titleFor names the current page, keeping a detail route under its section's name.
- *
- * A detail page's own subject is already the first heading on the page, so repeating
- * it here would say it twice; what the header adds is where you are, which is the
- * section. Falling back to the section also means a new detail route cannot silently
- * render an untitled header.
+ * titleFor names the current page by its section. A detail page's subject is already its
+ * first heading, and the section fallback keeps a new detail route from rendering untitled.
  */
 function titleFor(pathname: string): string {
   const exact = titles[pathname];
@@ -30,12 +26,8 @@ function titleFor(pathname: string): string {
 }
 
 /**
- * SiteHeader carries the sidebar trigger, the current page's name, and the scope
- * control.
- *
- * The scope belongs here rather than in the sidebar because it changes what every
- * page below it is showing -- a scope that looked like one more nav item would hide
- * that. It renders nothing on a deployment that does not use one.
+ * SiteHeader carries the sidebar trigger, the page name and the scope control. The scope
+ * sits here, not in the sidebar, because it changes what every page shows.
  */
 export function SiteHeader() {
   const { pathname } = useLocation();

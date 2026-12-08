@@ -19,14 +19,13 @@ import (
 
 var ErrNotOpen = errors.New("agent: rpc channel is not open")
 
-// ErrForgotten means the tower answered and no longer knows this agent's identity: it
-// was deleted, or reaped. Reconnecting under it cannot work, and taking a new one would
-// silently become a different client than the one an operator removed.
+// ErrForgotten means the tower answered and no longer knows this agent's identity.
+// Reconnecting under it cannot work, and taking a new one would become a different
+// client than the one an operator removed.
 var ErrForgotten = errors.New("agent: the tower no longer knows this identity")
 
-// hostName is the name a client reports when it was not given one: the machine's host
-// name, so a fleet of clients is told apart in the console without naming each by hand.
-// The tower keeps a rename made there over whatever the client reports.
+// hostName is the name a client reports when it was not given one. The tower keeps a
+// rename made in the console over whatever the client reports.
 func hostName() string {
 	name, err := os.Hostname()
 	if err != nil {
@@ -154,13 +153,11 @@ func (a *Agent) Open(ctx context.Context, hello towerclient.HelloInfo, handlers 
 }
 
 // KeepaliveInterval is how often an open RPC channel is pinged. Proxies in front of a
-// tower (Cloudflare, an ingress) cut a WebSocket that is idle for about a minute, and an
-// agent with nothing to say is idle; a var so tests can shorten it.
+// tower cut a WebSocket that is idle for about a minute. A var so tests can shorten it.
 var KeepaliveInterval = 20 * time.Second
 
-// keepAlive pings the tower until the channel closes. A ping that goes unanswered means
-// the channel is dead without having noticed, so it is closed, which hands it to the
-// caller's reconnect at once instead of after the next write fails.
+// keepAlive pings the tower until the channel closes. An unanswered ping closes the
+// channel, which hands it to the caller's reconnect before the next write fails.
 func keepAlive(rpc *towerclient.RPC) {
 	t := time.NewTicker(KeepaliveInterval)
 	defer t.Stop()
@@ -178,9 +175,8 @@ func keepAlive(rpc *towerclient.RPC) {
 	}
 }
 
-// renewLease keeps an ephemeral client's lease alive for as long as this channel is
-// open; without it the tower reaps the client mid-use once the lease lapses. It ends
-// with the channel, and a reconnect starts a new one.
+// renewLease keeps an ephemeral client's lease alive while this channel is open, so
+// the tower does not reap the client mid-use. A reconnect starts a new one.
 func (a *Agent) renewLease(rpc *towerclient.RPC, after float64) {
 	for {
 		select {
@@ -192,8 +188,7 @@ func (a *Agent) renewLease(rpc *towerclient.RPC, after float64) {
 		env, err := rpc.Request(ctx, protocol.MsgRenew, struct{}{})
 		cancel()
 		if err != nil {
-			// The tower reaps a lease it stopped hearing about, and that drops this
-			// channel, so there is nothing to do here but say so.
+			// The tower reaps a lapsed lease and drops this channel, so only log it.
 			logs.Warnf("could not renew this ephemeral client's lease: %v", err)
 			continue
 		}
@@ -205,14 +200,9 @@ func (a *Agent) renewLease(rpc *towerclient.RPC, after float64) {
 }
 
 // Reconnect reopens a dropped RPC channel under the same identity, retrying with
-// backoff until the tower is back -- a tower restarting for a deploy drops every agent
-// at once. Everything built on this agent (held sessions, exports, listeners) carries
-// on, because the agent itself is kept and only its channel is replaced.
-//
-// A client first registers again under its id, which also brings back its current
-// tunnel assignment. The tower refusing that id means the client was deleted, and
-// Reconnect returns ErrForgotten instead of retrying. An ephemeral client cannot
-// re-register by id, so it only reopens.
+// backoff until the tower is back. A client first registers again under its id, which
+// brings back its tunnel assignment; the tower refusing that id returns ErrForgotten.
+// An ephemeral client cannot re-register by id, so it only reopens.
 func (a *Agent) Reconnect(ctx context.Context) error {
 	backoff := 500 * time.Millisecond
 	for {
@@ -230,7 +220,7 @@ func (a *Agent) Reconnect(ctx context.Context) error {
 }
 
 // reconnectBackoffMax caps the wait between attempts, so an agent is back within
-// seconds of the tower returning even after a long outage.
+// seconds of the tower returning.
 const reconnectBackoffMax = 15 * time.Second
 
 func (a *Agent) rejoin(ctx context.Context) error {

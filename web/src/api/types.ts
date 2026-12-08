@@ -1,8 +1,5 @@
-// Convenience aliases for the generated schema components.
-//
-// Importing these rather than re-deriving types from hook return values keeps the
-// pages honest: they name the same schema the server publishes, so a field that is
-// renamed or made optional upstream surfaces as a compile error here.
+// Aliases for the generated schema components, so a field renamed or made optional
+// upstream is a compile error here.
 import type { components } from "./schema";
 
 export type ClientInfo = components["schemas"]["ClientInfo"];

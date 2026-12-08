@@ -34,8 +34,8 @@ func newServerCmd() *cobra.Command {
 			if err := config.LoadRole(cfgPath, config.ServerConfigPaths(), &cfg); err != nil {
 				return err
 			}
-			// Flags override whatever the file and environment supplied, but only when
-			// actually passed -- see override.go.
+			// Flags override the file and environment only when passed; see
+			// override.go.
 			overrideString(cmd, "tower", flags.TowerURL, &cfg.TowerURL)
 			overrideString(cmd, "token", flags.Token, &cfg.Token)
 			overrideString(cmd, "name", flags.Name, &cfg.Name)
@@ -181,8 +181,7 @@ func serverOAuthAuthorizer(cfg config.ServerConfig) (auth.AuthorizeHook, error) 
 	return authorize, nil
 }
 
-// serverExportDirOf reports where this server will put its export sockets, so the
-// startup line names the directory rather than leaving an operator to infer the default.
+// serverExportDirOf reports where the export sockets go, for the startup line.
 func serverExportDirOf(cfg config.ServerConfig) string {
 	if cfg.ExportDir != "" {
 		return cfg.ExportDir

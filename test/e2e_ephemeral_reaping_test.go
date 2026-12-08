@@ -1,12 +1,8 @@
 package e2e
 
-// The tower's ephemeral lifetime: how long a client living on a lease survives without
-// renewing it.
-//
-// This is the TOWER side of ephemerality. e2e_ephemeral_test.go covers the client side,
-// where `--ephemeral` makes a client delete its own row on a clean shutdown. The two are
-// not alternatives: a client that is killed, loses power or closes a laptop lid
-// announces nothing, and this is the deadline that removes it anyway.
+// The tower's ephemeral lifetime: how long a client on a lease survives without renewing
+// it. This removes clients that were killed and could not delete their own row;
+// e2e_ephemeral_test.go covers the clean shutdown.
 
 import (
 	"strings"
@@ -17,12 +13,7 @@ import (
 	"github.com/PacketStream-LLC/mole/pkg/tower"
 )
 
-// A negative lifetime is refused at startup.
-//
-// It would put every lease in the past the moment it was issued, so ephemeral clients
-// would be reaped as fast as they registered. That presents as clients which will not
-// stay connected -- a very long way from the setting that caused it, which is why the
-// error belongs next to the mistake.
+// A negative lifetime is refused at startup: every lease would expire as it was issued.
 func TestEphemeralRejectsNegativeValues(t *testing.T) {
 	t.Parallel()
 	_, err := tower.New(config.TowerConfig{
@@ -38,9 +29,7 @@ func TestEphemeralRejectsNegativeValues(t *testing.T) {
 	}
 }
 
-// Zero is accepted, because it is the documented way to turn reaping off for a
-// deployment that has decided to manage those rows itself. Rejecting it alongside
-// negatives would remove the escape hatch the error message recommends.
+// Zero is accepted: it is the documented way to turn reaping off.
 func TestEphemeralZeroIsAccepted(t *testing.T) {
 	t.Parallel()
 	if _, err := tower.New(config.TowerConfig{

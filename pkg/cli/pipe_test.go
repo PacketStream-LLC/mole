@@ -10,7 +10,7 @@ import (
 )
 
 // A request piped in whole ends stdin before the answer arrives; connect must still
-// wait for the answer. It used to quit at stdin's end and print nothing.
+// wait for the answer.
 func TestPipeWaitsForTheAnswerAfterInputEnds(t *testing.T) {
 	conn, far := net.Pipe()
 	go func() {

@@ -11,10 +11,9 @@ import (
 	"github.com/PacketStream-LLC/mole/internal/protocol"
 )
 
-// What one tower records and another has to read back lives in valkey in a cluster:
-// an RPC ticket is issued by whichever tower answered the registration, and the agent's
-// websocket may land on any of them; a relayed session is recorded by the tower that
-// brokered it, and the entry server reports its traffic to the tower it is connected to.
+// State one tower records and another reads back lives in valkey: an RPC ticket may
+// be redeemed on any tower, and a relayed session's traffic is reported to whichever
+// tower the entry server is connected to.
 
 // ticketStore issues and redeems the one-time tickets an agent opens its RPC socket with.
 type ticketStore interface {
@@ -52,8 +51,8 @@ func (t *clusterTickets) issue(role, agentID string, identity rpcIdentity) (stri
 	return secret, nil
 }
 
-// consume takes the ticket out in the same command that reads it, so a ticket is good
-// for one socket on one tower, exactly as on a single tower.
+// consume reads and deletes the ticket in one command, so it is good for one socket
+// on one tower.
 func (t *clusterTickets) consume(secret, role, agentID string) (rpcIdentity, bool) {
 	ctx, cancel := opContext()
 	defer cancel()

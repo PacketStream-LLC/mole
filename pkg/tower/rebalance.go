@@ -10,19 +10,15 @@ import (
 	"github.com/PacketStream-LLC/mole/internal/protocol"
 )
 
-// Moving an exporting client between servers is always the same hand-off: the tower
-// sends it a server_evict naming where to go, the client attaches there first and only
-// then lets the old session go once nothing flows through it. A drain uses it to empty
-// a server that is stopping; the rebalancer uses it to fill one that has come back.
+// A client is moved between servers by a server_evict naming the target: it attaches
+// there first, then lets the old session go. Drains and the rebalancer both use it.
 const (
-	// moveTimeout is how long a move is assumed to be in flight. Until the client
-	// confirms the new attachment it is counted on its target, not its source, so
-	// the next tick does not move a second client to make up for it.
+	// moveTimeout is how long a move is assumed in flight. Until then the client counts
+	// on its target, so the next tick does not move another to make up for it.
 	moveTimeout = 30 * time.Second
-	// moveMemory is how long a move is remembered. Clients moved within it are moved
-	// last, so a fleet whose size keeps changing spreads the churn instead of
-	// shuffling the same few clients back and forth. It never blocks a move: after a
-	// rolling restart every client has just moved, and the fleet must still even out.
+	// moveMemory is how long a move is remembered. Recently moved clients are moved
+	// last, never excluded, so churn is spread and a fleet still evens out after a
+	// rolling restart.
 	moveMemory = 5 * time.Minute
 	// rebalanceShare caps a tick to a tenth of the attached clients, so a server that
 	// has just come back is filled over a few ticks rather than all at once.
@@ -102,7 +98,6 @@ func byLoad(servers []*rpcConn, loads map[string]int) {
 	})
 }
 
-// sendMove tells a client to move from one server to another and records the move.
 // Callers hold s.mover.mu.
 func (s *Server) sendMove(client *rpcConn, from, to string, now time.Time) bool {
 	payload, _ := json.Marshal(protocol.ServerEvictPayload{ServerID: from, Target: to})
@@ -148,7 +143,6 @@ func (s *Server) evictClientsAttachedTo(serverID string) int {
 	return evicted
 }
 
-// startRebalancer runs rebalance every interval until the tower stops.
 func (s *Server) startRebalancer() {
 	interval := s.cfg.Rebalance.Duration()
 	if interval <= 0 {
@@ -181,15 +175,12 @@ func (s *Server) startRebalancer() {
 }
 
 // rebalance moves clients from the most to the least loaded server until no two
-// servers differ by more than one, moving a tenth of the clients (at least
-// rebalanceFloor) per call.
-//
-// Only servers that have taken ingress for a full interval take part, so a server
-// that just came back is filled once it has proven it is staying, and one that is
-// draining or in maintenance is left to its own eviction.
+// differ by more than one, at most a tenth of the clients (at least rebalanceFloor)
+// per call. Only servers that have taken ingress for a full interval take part, so
+// one that just came back must stay up first.
 func (s *Server) rebalance(now time.Time, warmup time.Duration) int {
-	// One tower rebalances for the whole cluster: every tower sees every agent, so two
-	// doing it would move the same clients twice. The lease outlives a missed tick.
+	// One tower rebalances for the cluster, or the same clients would be moved twice.
+	// The lease outlives a missed tick.
 	if s.cluster != nil && !s.cluster.lead("rebalance", 3*warmup) {
 		return 0
 	}

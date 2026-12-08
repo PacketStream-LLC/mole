@@ -1,10 +1,7 @@
 package e2e
 
-// Agent token administration.
-//
-// A server is not a person and cannot sign in, so it authenticates with a long-lived
-// token. Minting one per server is what makes a credential revocable on its own, and it
-// is what lets a deployment stop reusing the seed token.
+// Agent token administration. A server cannot sign in, so it authenticates with a
+// long-lived token, minted per server so each can be revoked on its own.
 
 import (
 	"context"
@@ -28,8 +25,7 @@ func TestMintedTokenWorksAndIsShownOnce(t *testing.T) {
 		t.Fatal("a freshly minted token does not authenticate")
 	}
 
-	// The listing must not carry credentials: read access to it would otherwise be the
-	// ability to impersonate every agent.
+	// The listing must not carry credentials.
 	raw, status := apiGetRaw(t, ctx, towerURL, seed, "/v1/tokens")
 	if status != http.StatusOK {
 		t.Fatalf("GET /v1/tokens: status %d", status)
@@ -39,7 +35,7 @@ func TestMintedTokenWorksAndIsShownOnce(t *testing.T) {
 	}
 }
 
-// Revoking a token stops it working. That is the whole point of one token per agent.
+// Revoking a token stops it working.
 func TestRevokedTokenStopsWorking(t *testing.T) {
 	t.Parallel()
 	const seed = "seed-token"
@@ -70,15 +66,14 @@ func TestRevokedTokenStopsWorking(t *testing.T) {
 	}
 }
 
-// Revoking the credential making the request would succeed and then strand the caller,
-// and unlike signing out there is no way to undo it. It is refused instead.
+// Revoking the credential making the request would strand the caller with no way to undo
+// it, so it is refused.
 func TestCannotRevokeTheCallingToken(t *testing.T) {
 	t.Parallel()
 	const seed = "seed-token"
 	towerURL := startTower(t, config.TowerConfig{BootstrapToken: seed})
 	ctx := context.Background()
 
-	// Mint one, then use IT to try to revoke itself.
 	value := createToken(t, ctx, towerURL, seed, "self")
 	list, _ := apiGet[protocol.ListTokensResponse](t, ctx, towerURL, value, "/v1/tokens")
 
@@ -95,7 +90,7 @@ func TestCannotRevokeTheCallingToken(t *testing.T) {
 	if got := apiDelete(t, ctx, towerURL, value, "/v1/tokens/"+selfID); got != http.StatusConflict {
 		t.Fatalf("revoking the calling token: status %d, want 409", got)
 	}
-	// And it still works, because the refusal was not a partial success.
+	// The refused token still works.
 	if !authenticates(t, towerURL, value) {
 		t.Fatal("a refused self-revocation still broke the credential")
 	}

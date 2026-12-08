@@ -60,12 +60,8 @@ func TestIsAdmin(t *testing.T) {
 	}
 }
 
-// TestResolverSetsAdminFromClaim verifies the whole path end to end: a token
-// validated against the issuer's userinfo endpoint yields Principal.Admin when the
-// configured admin claim is present, and does not when it is not.
-//
-// Opaque mode is used so the test needs no signing key: the same isAdmin call runs
-// for JWT validation.
+// Opaque mode is used so the test needs no signing key. JWT validation runs the same
+// isAdmin call.
 func TestResolverSetsAdminFromClaim(t *testing.T) {
 	claims := map[string]map[string]any{
 		"admin-token": {

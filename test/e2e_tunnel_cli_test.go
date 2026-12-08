@@ -1,11 +1,7 @@
 package e2e
 
-// `mole tunnel add|remove|list`.
-//
-// These are control commands: they write to the tower and return. The value of that is
-// what these tests pin -- a tunnel added without any daemon running still exists, and a
-// running client starts serving one the moment it is added, without a restart and without
-// the tunnel appearing in any local config file.
+// `mole tunnel add|remove|list` write to the tower and return. A tunnel added with no
+// daemon running still exists, and a running client serves a new one without a restart.
 
 import (
 	"context"
@@ -22,12 +18,9 @@ import (
 	"github.com/PacketStream-LLC/mole/pkg/molesdk"
 )
 
-// A client re-attaches as the SAME client across restarts, by default.
-//
-// This is load-bearing now that the tower keys tunnel configuration to a client id. A
-// client that forgot its id would register as a stranger and be assigned none of its
-// tunnels, so every tunnel defined for it would appear to vanish on a restart while
-// actually sitting on an orphaned row.
+// A client re-attaches as the same client across restarts by default. The tower keys
+// tunnel configuration to the client id, so a client that forgot its id would be assigned
+// none of its tunnels.
 func TestClientIdentityPersistsByDefault(t *testing.T) {
 	t.Parallel()
 	const token = "test-token"
@@ -36,9 +29,8 @@ func TestClientIdentityPersistsByDefault(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
-	// The default must persist an identity at all -- that is the property under test.
-	// The path itself is then redirected into a temp dir, because these tests run in
-	// parallel and must not share one real state file (nor touch a developer's).
+	// The default persists an identity. The path is redirected into a temp dir so
+	// parallel tests do not share a state file or touch a developer's.
 	cfg := config.DefaultClient()
 	if cfg.StateFile == "" {
 		t.Fatal("a client persists no identity by default, so a restart cannot keep its tunnels")
@@ -52,7 +44,6 @@ func TestClientIdentityPersistsByDefault(t *testing.T) {
 	_ = first
 	firstID := clientIDFromState(t, cfg.StateFile)
 
-	// A restart: same configuration, nothing carried in memory.
 	runClientOnce(t, ctx, cfg)
 	secondID := clientIDFromState(t, cfg.StateFile)
 
@@ -60,7 +51,7 @@ func TestClientIdentityPersistsByDefault(t *testing.T) {
 		t.Fatalf("client id changed across a restart: %s then %s", firstID, secondID)
 	}
 
-	// And the tower holds ONE client, not one per start.
+	// The tower holds one client, not one per start.
 	list, status := apiGet[protocol.ListClientsResponse](t, ctx, towerURL, token, "/v1/clients")
 	if status != http.StatusOK {
 		t.Fatalf("GET /v1/clients: status %d", status)
@@ -70,7 +61,7 @@ func TestClientIdentityPersistsByDefault(t *testing.T) {
 	}
 }
 
-// A tunnel survives the client restarting, which is the point of a stable identity.
+// A tunnel survives the client restarting.
 func TestTunnelsSurviveAClientRestart(t *testing.T) {
 	t.Parallel()
 	const token = "test-token"
@@ -100,7 +91,6 @@ func TestTunnelsSurviveAClientRestart(t *testing.T) {
 		t.Fatalf("create tunnel: %v", err)
 	}
 
-	// Restart and confirm the tunnel is still assigned to this client.
 	assigned := runClientOnce(t, ctx, cfg)
 	if len(assigned) != 1 || assigned[0].Name != "echo" {
 		t.Fatalf("after a restart the client was assigned %d tunnels (%+v), want its echo tunnel",
@@ -112,9 +102,6 @@ func TestTunnelsSurviveAClientRestart(t *testing.T) {
 }
 
 // A tunnel added with no client running is still recorded, and is served once one starts.
-//
-// This is the case a control command has to get right: the tower owns the record, so
-// nothing about adding a tunnel should require the machine that serves it to be up.
 func TestTunnelAddWithNoClientRunning(t *testing.T) {
 	t.Parallel()
 	const token = "test-token"
@@ -126,8 +113,7 @@ func TestTunnelAddWithNoClientRunning(t *testing.T) {
 
 	startServerAgent(t, ctx, towerURL, token, "server")
 
-	// Register once so the tower has issued this machine an id, then stop. This is a
-	// client that has run before and is not running now.
+	// Register once so the tower has issued this machine an id, then stop.
 	stateFile := filepath.Join(t.TempDir(), "exporter.state.json")
 	cfg := config.ClientConfig{
 		TowerURL:  towerURL,
@@ -151,8 +137,8 @@ func TestTunnelAddWithNoClientRunning(t *testing.T) {
 		t.Fatalf("target = %q, want %q", tun.Target, echoAddr)
 	}
 
-	// Now start the client. It was never configured with this tunnel, so serving it can
-	// only come from the tower's assignment.
+	// The client was never configured with this tunnel, so serving it can only come from
+	// the tower's assignment.
 	startClientCfg(t, ctx, cfg)
 
 	consumer := connectSDK(t, ctx, molesdk.Options{
@@ -168,10 +154,7 @@ func TestTunnelAddWithNoClientRunning(t *testing.T) {
 	roundTrip(t, conn, []byte("added while nothing was running"))
 }
 
-// A tunnel added to a RUNNING client is served without restarting it.
-//
-// The assignment push is what makes this work; without it an operator would have to
-// bounce the client, which is the opposite of managing tunnels centrally.
+// A tunnel added to a running client is served without restarting it.
 func TestTunnelAddReachesARunningClient(t *testing.T) {
 	t.Parallel()
 	const token = "test-token"
@@ -190,7 +173,7 @@ func TestTunnelAddReachesARunningClient(t *testing.T) {
 		Name:      "exporter",
 		StateFile: stateFile,
 	}
-	// Register first so the id is stable, then run it for real and leave it running.
+	// Register first so the id is stable, then leave it running.
 	runClientOnce(t, ctx, cfg)
 	clientID := clientIDFromState(t, stateFile)
 	startClientCfg(t, ctx, cfg)
@@ -202,8 +185,7 @@ func TestTunnelAddReachesARunningClient(t *testing.T) {
 	})
 	t.Cleanup(func() { _ = consumer.Close() })
 
-	// Wait until the client is attached, so the tunnel is added to a client that is
-	// genuinely up rather than one still starting.
+	// Wait until the client is attached, so the tunnel is added to a running client.
 	waitFor(t, func() bool {
 		list, _ := apiGet[protocol.ListClientsResponse](t, ctx, towerURL, token, "/v1/clients")
 		for _, c := range list.Clients {
@@ -224,8 +206,8 @@ func TestTunnelAddReachesARunningClient(t *testing.T) {
 	}
 
 	tunnelID := waitForTunnel(t, ctx, consumer, "late-echo")
-	// dialTunnel retries, which absorbs the moment between the row landing and the
-	// client having re-attached with the new tunnel in its list.
+	// dialTunnel retries, which absorbs the gap between the row landing and the client
+	// re-attaching with the new tunnel.
 	conn := dialTunnel(t, ctx, consumer, tunnelID)
 	defer conn.Close()
 	roundTrip(t, conn, []byte("added to a running client"))
@@ -260,8 +242,7 @@ func TestTunnelRemoveStopsIt(t *testing.T) {
 		t.Fatalf("delete tunnel: %v", err)
 	}
 
-	// The tower no longer brokers it. Retry briefly: the delete and the consumer's next
-	// attempt are independent, so a single immediate try could race the removal.
+	// Retry briefly: the delete and the consumer's next attempt are independent.
 	deadline := time.Now().Add(5 * time.Second)
 	for {
 		_, err := consumer.Dial(ctx, tunnelID)

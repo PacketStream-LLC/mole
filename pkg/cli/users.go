@@ -1,11 +1,8 @@
 package cli
 
-// User administration for the "local" auth provider.
-//
-// These commands operate directly on the tower's database rather than over the API,
-// so an operator can create the first account before any credential exists. That is
-// also why they are only meaningful for the local provider: a deployment backed by an
-// external identity service has no passwords for mole to manage.
+// User administration for the "local" auth provider. These commands work on the tower's
+// database directly, so an operator can create the first account before any credential
+// exists.
 
 import (
 	"fmt"
@@ -31,8 +28,8 @@ func newUsersCmd() *cobra.Command {
 	return cmd
 }
 
-// openTowerDB resolves the tower config the same way `tower` does and opens its
-// database, so these commands always act on the database the tower actually uses.
+// openTowerDB resolves the tower config the way `tower` does, so these commands act on
+// the database the tower uses.
 func openTowerDB(cfgPath, database string) (*gorm.DB, error) {
 	cfg := config.DefaultTower()
 	if err := config.LoadRole(cfgPath, config.TowerConfigPaths(), &cfg); err != nil {
@@ -44,9 +41,9 @@ func openTowerDB(cfgPath, database string) (*gorm.DB, error) {
 	return local.OpenDB(cfg.Database)
 }
 
-// readPassword takes the password from a flag, an environment variable, or an
-// interactive prompt. The prompt is preferred because a password passed as an
-// argument is visible in the process list and shell history.
+// readPassword takes the password from a flag, an environment variable, or a prompt.
+// The prompt is preferred: an argument is visible in the process list and shell
+// history.
 func readPassword(flagValue string) (string, error) {
 	if flagValue != "" {
 		return flagValue, nil

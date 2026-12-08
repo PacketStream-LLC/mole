@@ -20,17 +20,14 @@ import (
 	"github.com/PacketStream-LLC/mole/pkg/tower"
 )
 
-// localResolver builds an in-memory auth.Resolver for tests from the given
-// token->Principal map, letting tests model multiple distinct owners without a
-// database or a vendor resolver. It is a thin wrapper around pkg/auth/memory.
+// localResolver builds an in-memory auth.Resolver from a token->Principal map.
 func localResolver(t *testing.T, tokens map[string]auth.Principal) auth.Resolver {
 	t.Helper()
 	return memory.NewResolver(tokens)
 }
 
-// startTower starts a tower on an ephemeral port with the given config and
-// options, waits until it is reachable and returns its base URL. The listen
-// address and a temp database are filled in automatically.
+// startTower starts a tower on an ephemeral port with a temp database, waits until it is
+// reachable and returns its base URL.
 func startTower(t *testing.T, cfg config.TowerConfig, opts ...tower.Option) string {
 	t.Helper()
 	addr := freePort(t)
@@ -48,19 +45,9 @@ func startTower(t *testing.T, cfg config.TowerConfig, opts ...tower.Option) stri
 	return "http://" + addr
 }
 
-// startExporter starts a client serving a single "echo" tunnel pointing at echoAddr
-// with the given mode ("" defaults to relayed). It runs until ctx ends.
-//
-// The tunnel is PROVISIONED on the tower, not configured on the client: the client
-// registers to be issued an id, the tunnel is defined against that id through the
-// management API, and the client is then assigned it. There is no way to put a tunnel
-// in a client's configuration, because the tower's rows are the only authority on
-// which tunnels exist.
-//
-// Note the config: NO listen address of any kind. That is not an omission for
-// brevity -- there is no such field on a client. The exporter becomes reachable by
-// dialing a server and holding that session open, which is why every test that
-// expects bytes to flow also starts a server.
+// startExporter starts a client serving a single "echo" tunnel pointing at echoAddr with
+// the given mode ("" defaults to relayed). It runs until ctx ends. A client has no listen
+// address, so bytes only flow once a server is also running.
 func startExporter(t *testing.T, ctx context.Context, towerURL, token, name, echoAddr string, mode molesdk.Mode) {
 	t.Helper()
 	cfg := config.ClientConfig{
@@ -73,12 +60,8 @@ func startExporter(t *testing.T, ctx context.Context, towerURL, token, name, ech
 	startClientCfg(t, ctx, cfg)
 }
 
-// provisionTunnel gives a client an identity and then defines a tunnel on it through
-// the tower, which is the only way a tunnel comes to exist.
-//
-// Registering first is not ceremony: a tunnel is defined against a CLIENT ID, and the
-// tower is what allocates one. It returns the tunnel as the tower recorded it, so a
-// caller can assert on the id and target it will later be assigned.
+// provisionTunnel registers a client to be issued an id, then defines a tunnel against
+// that id through the tower. It returns the tunnel as the tower recorded it.
 func provisionTunnel(t *testing.T, ctx context.Context, cfg config.ClientConfig, authorize auth.AuthorizeHook, name, target string, mode molesdk.Mode) protocol.TunnelDetail {
 	t.Helper()
 	registerClientAs(t, ctx, cfg, authorize)
@@ -102,11 +85,8 @@ func startClientCfg(t *testing.T, ctx context.Context, cfg config.ClientConfig) 
 	go func() { _ = c.Run(ctx) }()
 }
 
-// runClientOnce registers a client, returns the tunnel assignment the tower gave it,
-// and shuts it down.
-//
-// Registering and stopping is what a restart looks like to the tower, which is how the
-// id-stability and survives-reconnect cases are exercised without waiting on timing.
+// runClientOnce registers a client, returns the tunnel assignment the tower gave it, and
+// shuts it down, which is what a restart looks like to the tower.
 func runClientOnce(t *testing.T, ctx context.Context, cfg config.ClientConfig) []protocol.TunnelAssignment {
 	t.Helper()
 	return registerClientAs(t, ctx, cfg, auth.BearerAuthorizer(cfg.Token))
@@ -120,14 +100,13 @@ func registerClientAs(t *testing.T, ctx context.Context, cfg config.ClientConfig
 	if err != nil {
 		t.Fatalf("load state: %v", err)
 	}
-	// The request carries the identity and nothing else, exactly as the real client's
-	// does: a registration cannot declare a tunnel.
+	// A registration carries the identity only; it cannot declare a tunnel.
 	req := protocol.RegisterClientRequest{ID: st.ID, Name: cfg.Name}
 	rest := towerclient.NewREST(cfg.TowerURL, authorize)
 	resp, err := rest.RegisterClient(ctx, req)
 	if err != nil && req.ID != "" && towerclient.NotFound(err) {
-		// Mirror the real client: an id the tower will not honour is not a permanent
-		// failure, it is a prompt to ask for a new one. See client.register.
+		// Like the real client, ask for a new id when the tower refuses the stored one.
+		// See client.register.
 		req.ID = ""
 		resp, err = rest.RegisterClient(ctx, req)
 	}
@@ -153,8 +132,7 @@ func clientIDFromState(t *testing.T, stateFile string) string {
 	return st.ID
 }
 
-// startExporterP2P is startExporter with the peer-to-peer path enabled, so a "direct"
-// tunnel can actually negotiate one instead of falling back to the server.
+// startExporterP2P is startExporter for "direct" tunnels.
 func startExporterP2P(t *testing.T, ctx context.Context, towerURL, token, name, echoAddr string, mode molesdk.Mode) {
 	t.Helper()
 	cfg := config.ClientConfig{
@@ -162,9 +140,7 @@ func startExporterP2P(t *testing.T, ctx context.Context, towerURL, token, name, 
 		Token:     token,
 		Name:      name,
 		StateFile: filepath.Join(t.TempDir(), name+".state.json"),
-		// Nothing to enable: the peer-to-peer path is on by default. Still no listen
-		// address either -- WebRTC binds no port, it answers offers arriving over this
-		// client's tower signaling channel.
+		// The peer-to-peer path is on by default.
 	}
 	provisionTunnel(t, ctx, cfg, auth.BearerAuthorizer(token), "echo", echoAddr, mode)
 	startClientCfg(t, ctx, cfg)
@@ -201,11 +177,8 @@ func connectSDK(t *testing.T, ctx context.Context, opts molesdk.Options) *molesd
 	return nil
 }
 
-// setupSingleOwner wires a tower + server + exporting client + consumer for the common
-// single-owner case and returns the consumer and the echo tunnel id.
-//
-// The server is not optional scenery. An exporting client has no listen address, so
-// without a server to dial and hold a session to there is no path to the tunnel at all.
+// setupSingleOwner wires a tower, server, exporting client and consumer for one owner and
+// returns the consumer and the echo tunnel id.
 func setupSingleOwner(t *testing.T, ctx context.Context, mode molesdk.Mode) (*molesdk.Client, string) {
 	t.Helper()
 	const token = "test-token"
@@ -221,10 +194,8 @@ func setupSingleOwner(t *testing.T, ctx context.Context, mode molesdk.Mode) (*mo
 	t.Cleanup(func() { _ = consumer.Close() })
 	tunnelID := waitForTunnel(t, ctx, consumer, "echo")
 
-	// The tunnel being LISTED does not mean it can carry bytes yet: the exporter still
-	// has to dial the server and hold that session open, which happens after
-	// registration. Wait for a dial to actually succeed so callers that dial once, with
-	// no retry of their own, are not racing the attachment.
+	// A listed tunnel cannot carry bytes until the exporter has attached to the server.
+	// Wait for one dial to succeed so callers that dial once do not race that.
 	warm := dialTunnel(t, ctx, consumer, tunnelID)
 	_ = warm.Close()
 	return consumer, tunnelID
@@ -248,19 +219,17 @@ func setupSingleOwnerNoServer(t *testing.T, ctx context.Context, mode molesdk.Mo
 	return consumer, tunnelID
 }
 
-// serverAdminToken is the credential the test servers register with. Registering a
-// server requires ADMIN: a server carries every owner's tunnels, so it is deployment
-// infrastructure rather than something a tenant provisions for itself.
+// serverAdminToken is the credential the test servers register with. Registering a server
+// requires admin.
 const serverAdminToken = "server-admin-token"
 
-// serverAdmin is the resolver entry for serverAdminToken, to be merged into a test's
-// token map alongside its tenant tokens.
+// serverAdmin is the resolver entry for serverAdminToken.
 func serverAdmin() auth.Principal {
 	return auth.Principal{OwnerID: "ops", UserID: "server-ops", Admin: true}
 }
 
-// startServerAgent starts a server agent (tunnel listener enabled) that
-// runs until ctx ends. Relayed-mode tunnels route their bytes through it.
+// startServerAgent starts a server agent with the tunnel listener enabled, running until
+// ctx ends.
 func startServerAgent(t *testing.T, ctx context.Context, towerURL, token, name string) {
 	t.Helper()
 	startServerAgentCfg(t, ctx, config.ServerConfig{
@@ -272,12 +241,8 @@ func startServerAgent(t *testing.T, ctx context.Context, towerURL, token, name s
 	})
 }
 
-// startServerAgentCfg runs a server agent from an explicit config, for cases that
-// need to control the bind and advertised addresses independently.
-//
-// A Run error is logged rather than swallowed. A server that failed to start looks
-// exactly like one that started and had nothing to do, so every test downstream of it
-// would fail on a symptom instead of the cause.
+// startServerAgentCfg runs a server agent from an explicit config. A Run error is logged
+// because a server that failed to start looks like an idle one.
 func startServerAgentCfg(t *testing.T, ctx context.Context, cfg config.ServerConfig) {
 	t.Helper()
 	srv := server.New(cfg)
@@ -288,13 +253,8 @@ func startServerAgentCfg(t *testing.T, ctx context.Context, cfg config.ServerCon
 	}()
 }
 
-// startExporterNoP2P is startExporter with the peer-to-peer path turned OFF, for the
-// fallback case: a "direct" tunnel on a client that can never answer a peer-to-peer
-// offer must still carry bytes over a server.
-//
-// It has to be explicit now that the path is on by default. It used to be what
-// startExporter produced on its own, which made the premise invisible -- and a default
-// flipping the other way would have silently turned this into a test of the happy path.
+// startExporterNoP2P is startExporter with the peer-to-peer path turned off, for the case
+// where a "direct" tunnel must fall back to a server.
 func startExporterNoP2P(t *testing.T, ctx context.Context, towerURL, token, name, echoAddr string, mode molesdk.Mode) {
 	t.Helper()
 	cfg := config.ClientConfig{
@@ -308,8 +268,7 @@ func startExporterNoP2P(t *testing.T, ctx context.Context, towerURL, token, name
 	startClientCfg(t, ctx, cfg)
 }
 
-// startServerAgentAsync is startServerAgent returning a channel closed when Run
-// returns, for a test that asserts the server STOPS rather than that it serves.
+// startServerAgentAsync is startServerAgent returning a channel closed when Run returns.
 func startServerAgentAsync(t *testing.T, ctx context.Context, towerURL, token, name string) <-chan struct{} {
 	t.Helper()
 	done := make(chan struct{})
@@ -329,8 +288,7 @@ func startServerAgentAsync(t *testing.T, ctx context.Context, towerURL, token, n
 	return done
 }
 
-// startServerAgentWithAuth is startServerAgent for deployments whose credentials come
-// from an AuthorizeHook rather than a static token.
+// startServerAgentWithAuth is startServerAgent with an AuthorizeHook as the credential.
 func startServerAgentWithAuth(t *testing.T, ctx context.Context, towerURL string, authorize auth.AuthorizeHook, name string) {
 	t.Helper()
 	cfg := config.ServerConfig{
@@ -343,8 +301,7 @@ func startServerAgentWithAuth(t *testing.T, ctx context.Context, towerURL string
 	go func() { _ = srv.Run(ctx) }()
 }
 
-// freePortNumber returns just the port half of freePort, for cases that must name
-// the same port in both a bind and an advertise address.
+// freePortNumber returns the port half of freePort.
 func freePortNumber(t *testing.T) string {
 	t.Helper()
 	_, port, err := net.SplitHostPort(freePort(t))
@@ -354,24 +311,9 @@ func freePortNumber(t *testing.T) string {
 	return port
 }
 
-// socketDir returns a SHORT temporary directory for Unix sockets, cleaned up with the
-// test.
-//
-// t.TempDir cannot be used for these, and neither can the default temp directory on
-// macOS. A Unix socket path is limited to about 104 bytes by the kernel (sun_path in
-// sockaddr_un), and the budget goes fast:
-//
-//   - t.TempDir spends most of it on the test's own name -- /var/folders/.../T/
-//     TestSomeLongName1234567890/001 is already around 96 characters on macOS;
-//   - even a short directory under that leaves too little for a server's socket names,
-//     which are "<tunnel-id>.sock" and a tunnel id is a 36-character UUID.
-//
-// Binding then fails with a bare EINVAL, which reads as a bug in the code under test
-// rather than as the path being too long, so this is worth getting out of the way once.
-//
-// /tmp is used because it is short and world-writable on every platform that has Unix
-// sockets at all, which is the same set of platforms these tests can run on. The system
-// temp directory is the fallback for anywhere it is missing.
+// socketDir returns a short temporary directory for Unix sockets, cleaned up with the
+// test. A socket path is limited to about 104 bytes (sun_path), which t.TempDir plus a
+// "<tunnel-id>.sock" name exceeds on macOS, and bind then fails with EINVAL.
 func socketDir(t *testing.T) string {
 	t.Helper()
 	base := "/tmp"
@@ -386,7 +328,7 @@ func socketDir(t *testing.T) string {
 	return dir
 }
 
-// roundTrip writes msg to conn and asserts the echo server returns it exactly.
+// roundTrip writes msg to conn and asserts the echo server returns it.
 func roundTrip(t *testing.T, conn net.Conn, msg []byte) {
 	t.Helper()
 	if _, err := conn.Write(msg); err != nil {

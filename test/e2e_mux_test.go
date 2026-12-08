@@ -10,16 +10,13 @@ import (
 	"testing"
 )
 
-// TestMultiplexing opens N concurrent Dials to the same tunnel over a single
-// consuming client and asserts every stream round-trips correctly in parallel,
-// exercising yamux streams over one reused session.
+// TestMultiplexing opens concurrent Dials to one tunnel over a single consuming client
+// and checks that every stream round-trips.
 func TestMultiplexing(t *testing.T) {
 	t.Parallel()
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
-	// setupSingleOwner already waited for a dial to succeed, so the exporter is
-	// attached to the server before the concurrent burst below.
 	consumer, tunnelID := setupSingleOwner(t, ctx, "")
 
 	const n = 16
@@ -60,7 +57,7 @@ func TestMultiplexing(t *testing.T) {
 
 // TestDialBurstSharesBrokeredSession opens more concurrent Dials than the tower allows
 // broker requests in flight on one socket. They must all succeed, because dials to the
-// same tunnel share a brokered session instead of each asking the tower.
+// same tunnel share a brokered session.
 func TestDialBurstSharesBrokeredSession(t *testing.T) {
 	t.Parallel()
 	ctx, cancel := context.WithCancel(context.Background())
@@ -104,8 +101,8 @@ func TestDialBurstSharesBrokeredSession(t *testing.T) {
 	}
 }
 
-// TestThroughput streams a 1MB payload through a tunnel and asserts byte-exact
-// echo, exercising sustained transfer over a yamux stream.
+// TestThroughput streams a 1 MiB payload through a tunnel and checks the echo is
+// byte-exact.
 func TestThroughput(t *testing.T) {
 	t.Parallel()
 	ctx, cancel := context.WithCancel(context.Background())
@@ -125,8 +122,7 @@ func TestThroughput(t *testing.T) {
 	var readErr, writeErr error
 	var wg sync.WaitGroup
 	wg.Add(2)
-	// Reader runs concurrently so the echo server's writes never block on a
-	// full pipe while we are still writing.
+	// Read concurrently so the echo server's writes never block on a full pipe.
 	go func() {
 		defer wg.Done()
 		if _, err := io.ReadFull(conn, got); err != nil {

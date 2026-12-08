@@ -34,8 +34,7 @@ jobs:
       - name: Set up Buildx
         uses: docker/setup-buildx-action@v3
 
-      # Skipped on pull requests: there is nothing to log into when we are not pushing,
-      # and a fork PR has no write token anyway.
+      # Skipped on pull requests: nothing is pushed, and a fork PR has no write token.
       - name: Log in to GHCR
         if: github.event_name != 'pull_request'
         uses: docker/login-action@v3
@@ -44,9 +43,8 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      # An immutable commit-sha tag, a moving
-      # branch pointer, semver tags for releases, and :latest only on the default
-      # branch so a feature branch never becomes everyone's default image.
+      # An immutable commit-sha tag, a moving branch pointer, semver tags for releases,
+      # and :latest only on the default branch.
       - name: Derive tags and labels
         id: meta
         uses: docker/metadata-action@v5
@@ -61,8 +59,7 @@ jobs:
             type=semver,pattern={{major}}.{{minor}}
             type=raw,value=latest,enable={{is_default_branch}}
 
-      # --target runtime pins the production stage explicitly. The Dockerfile also
-      # defaults to it, so this is a second safety net: the `e2e` stage ships mockoidc,
+      # --target runtime pins the production stage. The `e2e` stage ships mockoidc,
       # which approves every authorization request and must never be published.
       - name: Build and push
         id: build
@@ -70,10 +67,9 @@ jobs:
         with:
           context: .
           target: runtime
-          # amd64 only. The Dockerfile compiles
-          # CGO (sqlite) with no cross-compiler, so an arm64 build would run the
-          # whole toolchain under QEMU emulation and take tens of minutes. Add
-          # linux/arm64 here once a native arm64 runner is available.
+          # amd64 only: the Dockerfile compiles CGO (sqlite) with no cross-compiler, so
+          # arm64 would build under QEMU and take tens of minutes. Add linux/arm64 once
+          # a native arm64 runner is available.
           platforms: linux/amd64
           build-args: |
             VERSION=${{ github.ref_type == 'tag' && github.ref_name || github.sha }}

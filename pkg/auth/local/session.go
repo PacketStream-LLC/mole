@@ -17,35 +17,22 @@ import (
 // token expires on its own, long enough not to interrupt a working session.
 const SessionTTL = 12 * time.Hour
 
-// Entropy for the two kinds of random value this package mints.
-//
-// They are deliberately different sizes because they defend against different things.
-// An ID is a handle: it is stored, logged and passed around, and guessing one grants
-// nothing, so 96 bits is ample to avoid collisions. A SECRET is the credential itself,
-// and the only thing standing between an attacker and an account -- so it gets 256
-// bits, which puts brute force beyond reach regardless of how fast the endpoint is or
-// how long the token lives.
-//
-// Using one size for both was the earlier mistake: it sized a bearer token by what an
-// identifier needs.
+// Entropy of the random values this package mints. An id is a handle and only has to
+// avoid collisions. A secret is the credential itself, so it is sized to put brute
+// force out of reach.
 const (
 	idBytes     = 12
 	secretBytes = 32
 )
 
-// newID returns a prefixed random identifier for a database row. The prefix makes ids
-// self-describing in logs and rows.
-//
-// NOT for credentials -- see newSecret.
+// newID returns a prefixed random identifier for a database row. Not for
+// credentials; see newSecret.
 func newID(prefix string) string {
 	return prefix + "_" + randomString(idBytes)
 }
 
-// newSecret returns a prefixed bearer credential.
-//
-// It is separate from newID so the entropy of a credential cannot be changed by
-// somebody adjusting an identifier, and so a call site reads as minting a secret
-// rather than naming a row.
+// newSecret returns a prefixed bearer credential. It is separate from newID so
+// changing an identifier's size cannot weaken a credential.
 func newSecret(prefix string) string {
 	return prefix + "_" + randomString(secretBytes)
 }
@@ -53,8 +40,7 @@ func newSecret(prefix string) string {
 func randomString(n int) string {
 	buf := make([]byte, n)
 	if _, err := rand.Read(buf); err != nil {
-		// crypto/rand failing is not a recoverable condition; a non-random value here
-		// would be a security bug, so panicking is the honest response.
+		// A non-random credential would be a security bug, so panic.
 		panic("local: crypto/rand unavailable: " + err.Error())
 	}
 	return base64.RawURLEncoding.EncodeToString(buf)
@@ -67,12 +53,9 @@ func hashToken(token string) string {
 	return hex.EncodeToString(sum[:])
 }
 
-// SignIn verifies a username and password and issues a session token.
-//
-// The returned token is the only time the plaintext exists; only its hash is
-// stored. An unknown user and a wrong password both yield ErrInvalidCredentials, and
-// the password is verified even for an unknown user so the two paths take
-// comparable time and cannot be distinguished by timing.
+// SignIn verifies a username and password and issues a session token. Only the
+// token's hash is stored. An unknown user and a wrong password both yield
+// ErrInvalidCredentials and take comparable time.
 func SignIn(db *gorm.DB, username, password string) (token string, u *User, err error) {
 	name := strings.ToLower(strings.TrimSpace(username))
 
@@ -83,9 +66,7 @@ func SignIn(db *gorm.DB, username, password string) (token string, u *User, err 
 	}
 	found := lookupErr == nil
 
-	// Always run a verification so the work is comparable whether or not the user
-	// exists. The dummy hash below is a valid Argon2id encoding of an unguessable
-	// value, so the comparison cost matches the real path.
+	// Verify against dummyHash for an unknown user, so both paths cost the same.
 	stored := user.PasswordHash
 	if !found {
 		stored = dummyHash
@@ -107,10 +88,8 @@ func SignIn(db *gorm.DB, username, password string) (token string, u *User, err 
 	return raw, &user, nil
 }
 
-// dummyHash is an Argon2id hash of a random value, used to equalise the cost of
-// sign-in attempts for non-existent users. It is generated once at init so it is a
-// genuinely valid hash rather than a hand-written constant that might parse-fail
-// and short-circuit the comparison.
+// dummyHash is an Argon2id hash of a random value, generated at init so it is a
+// valid hash that cannot short-circuit the comparison.
 var dummyHash = mustHash(newID("nobody"))
 
 func mustHash(s string) string {
@@ -121,14 +100,13 @@ func mustHash(s string) string {
 	return h
 }
 
-// SignOut revokes a session token. Revoking an unknown token is not an error: the
-// caller's intent (no longer being signed in) is satisfied either way.
+// SignOut revokes a session token. Revoking an unknown token is not an error.
 func SignOut(db *gorm.DB, token string) error {
 	return db.Where("token_hash = ?", hashToken(token)).Delete(&Session{}).Error
 }
 
-// lookupSession resolves a bearer token to its user, rejecting expired sessions and
-// deleting them as it goes so the table does not grow without bound.
+// lookupSession resolves a bearer token to its user. Expired sessions are deleted as
+// they are found, so the table does not grow without bound.
 func lookupSession(db *gorm.DB, token string) (*User, bool) {
 	var session Session
 	if err := db.Where("token_hash = ?", hashToken(token)).First(&session).Error; err != nil {

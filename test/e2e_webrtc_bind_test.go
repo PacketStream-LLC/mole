@@ -11,13 +11,12 @@ import (
 	"github.com/PacketStream-LLC/mole/pkg/molesdk"
 )
 
-// TestMeshOverWebRTCUsesThePeerBind forwards a session from one server to another
-// over WebRTC with both servers' peer side bound to loopback only, and expects it to
-// carry bytes.
+// TestMeshOverWebRTCUsesThePeerBind forwards a session from one server to another over
+// WebRTC with both servers' peer side bound to loopback only, and expects it to carry
+// bytes.
 //
-// It proves a bound peer side still connects end to end, not which addresses were
-// used: a host may route loopback to its other addresses, so a wrongly chosen side can
-// connect too. Which side a peer gets is pinned by TestWebRTCBindsByPeerRole and
+// It does not prove which addresses were used: a host may route loopback to its other
+// addresses. Which side a peer gets is covered by TestWebRTCBindsByPeerRole and
 // TestOpenPassesBothWebRTCBinds.
 func TestMeshOverWebRTCUsesThePeerBind(t *testing.T) {
 	t.Parallel()
@@ -52,9 +51,8 @@ func TestMeshOverWebRTCUsesThePeerBind(t *testing.T) {
 	roundTrip(t, pin, []byte("pin the exporter to server b"))
 	_ = pin.Close()
 
-	// A speaks only websocket to clients (its WebRTC is for servers), so a
-	// websocket-only consumer enters there and has to be forwarded to B -- over WebRTC,
-	// the only transport B has.
+	// A speaks only websocket to clients (its WebRTC is for servers), so a websocket-only
+	// consumer enters there and is forwarded to B over WebRTC.
 	startServerAgentCfg(t, ctx, config.ServerConfig{
 		TowerURL:         towerURL,
 		Token:            token,
@@ -81,12 +79,9 @@ func TestMeshOverWebRTCUsesThePeerBind(t *testing.T) {
 	roundTrip(t, conn, []byte("consumer -> server a -(webrtc, loopback)-> server b -> exporter"))
 }
 
-// TestServersCanCloseClientFacingWebRTC runs two servers that keep WebRTC for each
-// other only.
-//
-// A client is never handed their WebRTC endpoint: the exporter and a consumer that
-// prefers WebRTC both land on TCP. A websocket-only consumer entering at A still
-// reaches the exporter on B, forwarded between the servers.
+// TestServersCanCloseClientFacingWebRTC runs two servers that keep WebRTC for each other
+// only. The exporter and a consumer that prefers WebRTC both land on TCP, and a
+// websocket-only consumer entering at A still reaches the exporter on B.
 func TestServersCanCloseClientFacingWebRTC(t *testing.T) {
 	t.Parallel()
 	const token = "test-token"

@@ -26,22 +26,13 @@ import { absoluteTime, relativeTime } from "@/lib/time";
 import { ReachStatus } from "./OverviewPage";
 import { TunnelDialog } from "./TunnelDialog";
 
-// xterm is the heaviest dependency in the console and only matters once an operator
-// opens a session, so the terminal stays out of the main bundle.
+// xterm is the heaviest dependency and only matters once a session opens, so it loads lazily.
 const TunnelTerminal = lazy(() => import("@/components/TunnelTerminal"));
 
 /**
- * TunnelDetailPage answers "does this one tunnel work, where does it point, and can I
- * prove it from here".
- *
- * The list can only say a tunnel is reachable or not. This page puts the path behind
- * that verdict (its client, and the server a relayed tunnel needs), the configuration
- * an operator would change, and a terminal that sends real bytes through it -- the
- * last of which used to be a separate test page where the tunnel had to be picked
- * again from a list.
- *
- * There is no list-shaped GET for one tunnel's health, so like ClientDetailPage this
- * reads the lists it needs anyway to derive reachability, and selects.
+ * TunnelDetailPage shows one tunnel's verdict, the path behind it, its configuration, and
+ * a terminal that sends real bytes through it. Like ClientDetailPage it reads the lists
+ * and selects, since reachability needs them anyway.
  */
 export function TunnelDetailPage() {
   const { id = "" } = useParams();
@@ -97,8 +88,7 @@ export function TunnelDetailPage() {
           </Link>
         </Button>
         <div className="flex items-center gap-2">
-          {/* Editing needs the target, which only a caller allowed to manage the
-              tunnel can read; without it there is nothing to prefill. */}
+          {/* Only a caller allowed to manage the tunnel can read the target to prefill. */}
           {config.data && (
             <Button variant="outline" size="sm" onClick={() => setEditing(true)}>
               <PencilIcon data-icon="inline-start" />
@@ -223,10 +213,7 @@ function TunnelSummary({ health }: { health: TunnelHealth }) {
   );
 }
 
-/**
- * PathCard names each hop the verdict depends on, so a blocked tunnel says where to
- * look next instead of only that it is blocked.
- */
+/** PathCard names each hop the verdict depends on, so a blocked tunnel says where to look. */
 function PathCard({ health }: { health: TunnelHealth }) {
   const { tunnel, client } = health;
   return (
@@ -292,9 +279,8 @@ function PathCard({ health }: { health: TunnelHealth }) {
 }
 
 /**
- * ConfigCard shows where the tunnel points. The target is withheld from consumers by
- * the tower, so a caller who may only use the tunnel gets a statement of that rather
- * than an error that reads like a fault.
+ * ConfigCard shows where the tunnel points. The tower withholds the target from
+ * consumers, so they get a statement of that instead of an error.
  */
 function ConfigCard({
   isLoading,

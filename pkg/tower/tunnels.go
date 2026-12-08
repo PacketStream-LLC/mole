@@ -1,18 +1,8 @@
 package tower
 
-// Tunnel management.
-//
-// The tower is the single source of truth for which tunnels exist. These endpoints are
-// how one is defined and edited, and they are the ONLY writers: a client registering
-// touches no tunnel row at all.
-//
-// So an operator in the console and someone running `mole tunnel add` are not two
-// mechanisms: both call here, and the row they write is the one the serving client is
-// then assigned. A client keeps no tunnel state of its own and proposes none, which is
-// what leaves nothing to diverge.
-//
-// The Target lives on the management DTOs and never on the consumer-facing ones. A
-// tunnel's target is the deployment's business, not its consumers'.
+// Tunnel management. These endpoints are the only writers of tunnel rows; a
+// registering client writes none. The Target appears only on the management DTOs,
+// never on the consumer-facing ones.
 
 import (
 	"context"
@@ -38,14 +28,9 @@ func checkProxyProtocol(v protocol.ProxyProtocolVersion) error {
 	return huma.Error400BadRequest("proxy_protocol must be \"v1\", \"v2\" or empty")
 }
 
-// resolveMode validates a requested tunnel mode and fills in the deployment's default
-// for an empty one.
-//
-// Relayed is the default and the always-available path, so it is what an unspecified
-// mode means -- unless this tower has the relayed path disabled, where a tunnel created
-// in that mode would be defined and then refused at every broker. It defaults to direct
-// and rejects an explicit "relayed" there instead, so the refusal lands on the request
-// that asked for it rather than on a consumer later.
+// resolveMode validates a tunnel mode and defaults an empty one to relayed. With the
+// relayed path disabled the default is direct and an explicit "relayed" is refused
+// here, so the refusal does not land on a consumer later.
 func (s *Server) resolveMode(requested protocol.TunnelMode) (protocol.TunnelMode, error) {
 	if requested == "" {
 		if s.cfg.DisableRelay {
@@ -64,7 +49,6 @@ func (s *Server) resolveMode(requested protocol.TunnelMode) (protocol.TunnelMode
 	return requested, nil
 }
 
-// registerTunnelRoutes wires tunnel management onto the API.
 func (s *Server) registerTunnelRoutes(api huma.API) {
 	huma.Register(api, huma.Operation{
 		OperationID: "create-tunnel",
@@ -139,11 +123,8 @@ func (s *Server) handleCheckTunnelOwnership(ctx context.Context, in *checkTunnel
 }
 
 // --- read configuration ---
-//
-// Separate from GET /v1/tunnels/{id}, which answers with the CONSUMER's view and must
-// never carry a target. Editing a tunnel means seeing where it points, so the caller
-// who may modify it reads from here instead. Same row, different audience, and the
-// authorization is what decides which one a caller gets.
+// GET /v1/tunnels/{id} is the consumer's view and never carries a target. A caller
+// who may modify the tunnel reads it here.
 
 type getTunnelConfigInput struct {
 	ID string `path:"id" doc:"Tunnel id"`
@@ -155,8 +136,7 @@ type getTunnelConfigOutput struct {
 
 func (s *Server) handleGetTunnelConfig(ctx context.Context, in *getTunnelConfigInput) (*getTunnelConfigOutput, error) {
 	p := principalFromContext(ctx)
-	// The right to read a tunnel's target is the right to change it: both are
-	// management of the same row, and neither belongs to a mere consumer.
+	// The right to read a tunnel's target is the right to change it.
 	if err := s.authorizeMutation(ctx, p, ownership.KindTunnel, in.ID); err != nil {
 		return nil, err
 	}
@@ -181,9 +161,8 @@ type createTunnelOutput struct {
 func (s *Server) handleCreateTunnel(ctx context.Context, in *createTunnelInput) (*createTunnelOutput, error) {
 	p := principalFromContext(ctx)
 
-	// A tunnel is owned through its client, so the right to define one on that client
-	// is the right to modify the client itself. Reusing authorizeMutation keeps the
-	// 404-not-403 convention: whether a client id exists is itself information.
+	// A tunnel is owned through its client, so defining one needs the right to modify
+	// that client.
 	if err := s.authorizeMutation(ctx, p, ownership.KindClient, in.Body.ClientID); err != nil {
 		return nil, err
 	}
@@ -211,9 +190,8 @@ func (s *Server) handleCreateTunnel(ctx context.Context, in *createTunnelInput) 
 		return nil, err
 	}
 
-	// The name identifies a tunnel within its client: it is what an operator refers to
-	// one by, and what `mole tunnel remove <name>` resolves. Two tunnels sharing a name
-	// on one client would make that reference ambiguous.
+	// The name is how an operator refers to a tunnel (`mole tunnel remove <name>`), so
+	// it is unique within a client.
 	var clash int64
 	if err := s.db.WithContext(ctx).Model(&model.Tunnel{}).
 		Where("client_id = ? AND name = ?", in.Body.ClientID, name).Count(&clash).Error; err != nil {
@@ -242,8 +220,7 @@ func (s *Server) handleCreateTunnel(ctx context.Context, in *createTunnelInput) 
 		return nil, tunnelWriteError("create tunnel", name, err)
 	}
 
-	// Record ownership through the seam, with the client as parent -- the same shape
-	// registration uses, so a vendor store sees one kind of tunnel, not two.
+	// The ownership record names the client as parent.
 	if client.OwnerID != "" {
 		clientRes := ownership.Resource{
 			Kind: ownership.KindClient, ID: client.ID, OwnerID: client.OwnerID, Name: client.Name,
@@ -352,13 +329,9 @@ func (s *Server) handleUpdateTunnel(ctx context.Context, in *updateTunnelInput) 
 	return &updateTunnelOutput{Body: tunnelDetail(tun)}, nil
 }
 
-// pushAssignment tells a connected client its tunnel assignment has changed, so an
-// edit takes effect without waiting for the client to reconnect.
-//
-// It is best effort on purpose: a client that is offline will get the assignment when
-// it next registers, which is the same source of truth. Failing the write because a
-// client happened to be disconnected would make the tower's record depend on an
-// agent's liveness.
+// pushAssignment tells a connected client its assignment changed, so an edit applies
+// without a reconnect. It is best effort: an offline client gets the assignment when
+// it next registers.
 func (s *Server) pushAssignment(ctx context.Context, clientID string) {
 	conn, ok := s.hub.client(clientID)
 	if !ok {

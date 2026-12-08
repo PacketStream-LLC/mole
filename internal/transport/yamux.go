@@ -8,7 +8,6 @@ import (
 	"github.com/hashicorp/yamux"
 )
 
-// yamuxSession adapts a *yamux.Session to the Session interface.
 type yamuxSession struct {
 	sess *yamux.Session
 }
@@ -37,8 +36,8 @@ func (s *yamuxSession) Open(ctx context.Context) (net.Conn, error) {
 func (s *yamuxSession) Accept() (net.Conn, error) { return s.sess.Accept() }
 func (s *yamuxSession) Close() error              { return s.sess.Close() }
 
-// yamuxConfig returns a yamux config with keepalive enabled. Keepalive keeps
-// NAT mappings and idle tunnel connections alive without application code.
+// yamuxConfig enables keepalive, which holds NAT mappings and idle tunnel
+// connections open.
 func yamuxConfig() *yamux.Config {
 	cfg := yamux.DefaultConfig()
 	cfg.EnableKeepAlive = true
@@ -47,11 +46,9 @@ func yamuxConfig() *yamux.Config {
 	return cfg
 }
 
-// ClientSession wraps a net.Conn (typically a websocket adapter) as the client
-// end of a yamux session.
+// ClientSession wraps a net.Conn as the client end of a yamux session.
 func ClientSession(conn net.Conn) (Session, error) {
 	cfg := yamuxConfig()
-	// yamux requires a logger; nil triggers a default to stderr. Use default.
 	s, err := yamux.Client(conn, cfg)
 	if err != nil {
 		return nil, err

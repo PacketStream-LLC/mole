@@ -1,18 +1,7 @@
 // Package traffic stores and queries relayed-traffic statistics for the tower.
-//
-// Servers measure the bytes they bridge and report per-session deltas to the tower
-// over RPC. The tower attributes each delta -- which tunnel, exporter, consumer and
-// owner it belongs to -- and hands the resulting Events to a Sink. Two sinks exist,
-// for the two ways a tower is run:
-//
-//   - GORM, the default, accumulates per-minute rows in the tower's own database. It
-//     needs nothing beyond what a standalone tower already has.
-//   - Kafka, for a deployment at scale, streams every event to a topic that ClickHouse
-//     ingests (see ClickHouseDDL). The tower then queries ClickHouse, and its own
-//     database carries no traffic at all.
-//
-// Either way the tower reads back through a Querier, so the API in front of it does
-// not care which one is configured.
+// Attributed Events go to a Sink: GORM, the default, keeps per-minute rows in the
+// tower's database, and Kafka streams to a topic ClickHouse ingests. Either way the
+// tower reads back through a Querier.
 package traffic
 
 import (
@@ -50,12 +39,11 @@ type Event struct {
 
 	// Where the consumer connected from and the server address it reached, on the
 	// consumer's segment only; see protocol.TrafficRecord.
-	SrcIP    string
-	SrcPort  uint16
-	DstIP    string
-	DstPort  uint16
-	Protocol string
-	// StreamsDenied counts refused consumer streams, and DenyReason says why.
+	SrcIP         string
+	SrcPort       uint16
+	DstIP         string
+	DstPort       uint16
+	Protocol      string
 	StreamsDenied uint32
 	DenyReason    string
 
@@ -84,14 +72,12 @@ var ErrNoQuerier = errors.New("traffic statistics are not queryable on this towe
 type Dim string
 
 const (
-	DimTunnel   Dim = "tunnel"
-	DimConsumer Dim = "consumer"
-	DimServer   Dim = "server"
-	DimOwner    Dim = "owner"
-	DimSession  Dim = "session"
-	DimLeg      Dim = "leg"
-	// DimSrcIP, DimDstIP and DimProtocol group by where consumers connected from, the
-	// server address they reached and how; DimDenyReason by why streams were refused.
+	DimTunnel     Dim = "tunnel"
+	DimConsumer   Dim = "consumer"
+	DimServer     Dim = "server"
+	DimOwner      Dim = "owner"
+	DimSession    Dim = "session"
+	DimLeg        Dim = "leg"
 	DimSrcIP      Dim = "src_ip"
 	DimDstIP      Dim = "dst_ip"
 	DimProtocol   Dim = "protocol"
@@ -178,7 +164,6 @@ func (q Query) perSession() bool {
 		q.SessionID != "" || q.SrcIP != "" || q.DstIP != ""
 }
 
-// has reports whether the query groups by d.
 func (q Query) has(d Dim) bool { return slices.Contains(q.GroupBy, d) }
 
 // stepSeconds is the query step in whole minutes, as seconds; zero means no bucketing.
@@ -204,7 +189,6 @@ var dimColumns = map[Dim]string{
 	DimDenyReason: "deny_reason",
 }
 
-// setDim writes a grouped column's value into the row field it belongs to.
 func (r *Row) setDim(d Dim, v string) {
 	switch d {
 	case DimTunnel:

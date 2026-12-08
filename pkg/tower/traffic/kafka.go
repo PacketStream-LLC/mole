@@ -36,9 +36,8 @@ type Kafka struct {
 	topic  string
 }
 
-// kafkaEvent is the wire form of an Event. Times are Unix milliseconds rather than
-// text, because that is the one form ClickHouse reads into DateTime64 the same way
-// across versions and settings.
+// kafkaEvent is the wire form of an Event. Times are Unix milliseconds, which
+// ClickHouse reads into DateTime64 the same way across versions and settings.
 type kafkaEvent struct {
 	ServerID         string `json:"server_id"`
 	SessionID        string `json:"session_id"`
@@ -78,8 +77,7 @@ func NewKafka(opts KafkaOptions) (*Kafka, error) {
 	kopts := []kgo.Opt{
 		kgo.SeedBrokers(opts.Brokers...),
 		kgo.DefaultProduceTopic(topic),
-		// The first write creates the topic, so a
-		// deployment does not have to create it beforehand.
+		// The first write creates the topic, so a deployment does not have to.
 		kgo.AllowAutoTopicCreation(),
 		kgo.ProducerBatchCompression(kgo.ZstdCompression(), kgo.Lz4Compression(), kgo.NoCompression()),
 	}

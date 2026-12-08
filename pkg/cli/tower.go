@@ -37,7 +37,6 @@ func newTowerCmd() *cobra.Command {
 			if err := config.LoadRole(cfgPath, config.TowerConfigPaths(), &cfg); err != nil {
 				return err
 			}
-			// Explicit flags override file/env values.
 			if cmd.Flags().Changed("listen") {
 				cfg.Listen = listen
 			}
@@ -273,11 +272,8 @@ func firstLine(s string) string {
 	return s
 }
 
-// newTowerOpenAPICmd prints the tower's OpenAPI document.
-//
-// The admin UI generates its API types from this, so the schema it codes against
-// is the one the server actually serves. Dumping it from the binary means codegen
-// needs no running tower and no database.
+// newTowerOpenAPICmd prints the tower's OpenAPI document. The admin UI generates its
+// API types from it, so codegen needs no running tower and no database.
 func newTowerOpenAPICmd() *cobra.Command {
 	return &cobra.Command{
 		Use:   "openapi",

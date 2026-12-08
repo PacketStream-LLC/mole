@@ -1,8 +1,4 @@
-/**
- * relativeTime keeps a timestamp scannable. "4m ago" is the form an operator can
- * compare across rows at a glance; a locale datetime string is not, and the exact
- * value is rarely what the question needs.
- */
+/** relativeTime renders a timestamp as "4m ago", which compares across rows at a glance. */
 export function relativeTime(iso: string): string {
   const then = new Date(iso).getTime();
   if (Number.isNaN(then)) return "—";
@@ -22,10 +18,7 @@ export function relativeTime(iso: string): string {
   return `${Math.round(days / 365)}y ago`;
 }
 
-/**
- * absoluteTime spells a timestamp out in full, for the one place a precise value is
- * worth the width: correlating a client's state against a log line.
- */
+/** absoluteTime spells a timestamp out in full, for correlating against a log line. */
 export function absoluteTime(iso: string): string {
   const at = new Date(iso);
   if (Number.isNaN(at.getTime())) return "—";
@@ -33,11 +26,8 @@ export function absoluteTime(iso: string): string {
 }
 
 /**
- * untilTime phrases a deadline forwards rather than backwards: "in 4m", or "expired"
- * once it has passed.
- *
- * A lease is the one timestamp here that is about the future, and running it through
- * relativeTime would render an upcoming deadline as a negative age ("-4m ago").
+ * untilTime phrases a deadline forwards: "in 4m", or "expired" once it has passed.
+ * relativeTime would render an upcoming deadline as a negative age.
  */
 export function untilTime(iso: string): string {
   const at = new Date(iso).getTime();

@@ -1,17 +1,8 @@
 package cli
 
-// Tunnel administration from the command line.
-//
-// These are CONTROL commands: they write to the tower and return. They never become the
-// data plane, and they do not need a daemon running.
-//
-// That works because the tower is the single source of truth for tunnels. A tunnel added
-// here is a row in the tower's database; the tower pushes the client its assignment, and
-// a running daemon picks it up without a restart. With no daemon running the tunnel still
-// exists and is served as soon as one starts -- the same situation as a closed laptop.
-//
-// "Export" is what a client DOES with a tunnel, not a command: `tunnel add` is how one
-// comes to exist.
+// Tunnel administration. These commands write to the tower and return; they need no
+// daemon running. The tower pushes a new tunnel to a running daemon, or serves it once
+// one starts.
 
 import (
 	"context"
@@ -38,22 +29,14 @@ func newTunnelCmd() *cobra.Command {
 	return cmd
 }
 
-// tunnelREST resolves the tower and credential, returning an authenticated REST client.
 func tunnelREST(cmd *cobra.Command, cfg config.ClientConfig) *towerclient.REST {
 	_ = cmd
 	return towerclient.NewREST(cfg.TowerURL, clientAuthorizer(cfg))
 }
 
-// resolveClientID determines which client a tunnel belongs to.
-//
-// The default is THIS machine's client, taken from the state file a registration
-// persisted -- that is what makes `mole tunnel add` mean "on this client" without an
-// operator having to look an id up. An explicit --client overrides it, which is how one
-// machine administers another's tunnels.
-//
-// A state file that names a client the tower does not know is reported as such rather
-// than passed through: the tower would answer 404 for a client the caller cannot see,
-// and "no such client" is not the useful half of that.
+// resolveClientID determines which client a tunnel belongs to: --client if given, else
+// this machine's client from the state file. A state file naming a client the tower
+// does not know is reported as such, since the tower's bare 404 would not say why.
 func resolveClientID(ctx context.Context, rest *towerclient.REST, cfg config.ClientConfig, explicit string) (string, error) {
 	if explicit != "" {
 		return explicit, nil
@@ -65,8 +48,8 @@ func resolveClientID(ctx context.Context, rest *towerclient.REST, cfg config.Cli
 	if st.ID != "" {
 		return st.ID, nil
 	}
-	// No local identity yet. If exactly one client is visible, it is unambiguous which
-	// one was meant; more than one needs saying.
+	// No local identity yet: a single visible client is unambiguous, more than one
+	// needs --client.
 	list, err := rest.ListClients(ctx, "")
 	if err != nil {
 		return "", fmt.Errorf("this client has not registered yet, and listing clients failed: %w", err)
@@ -204,9 +187,8 @@ func newTunnelListCmd() *cobra.Command {
 		if err != nil {
 			return err
 		}
-		// Default to this machine's own tunnels, since that is what "my tunnels" means
-		// from a client. A state file is not required: without one, everything the
-		// caller can reach is shown rather than nothing.
+		// Default to this machine's own tunnels. Without a state file, show everything
+		// the caller can reach.
 		want := clientID
 		if want == "" {
 			if st, err := config.LoadState(cfg.StateFile); err == nil {
@@ -220,8 +202,8 @@ func newTunnelListCmd() *cobra.Command {
 			if want != "" && t.ClientID != want {
 				continue
 			}
-			// The target is deliberately absent: this listing is the consumer's view of a
-			// tunnel, and the tower does not disclose where one points here.
+			// No target column: the tower does not disclose where a tunnel points in
+			// the consumer's view.
 			fmt.Fprintf(out, "%s\t%s\t[%s]\n", t.ID, t.Name, t.Mode)
 			shown++
 		}
@@ -233,17 +215,14 @@ func newTunnelListCmd() *cobra.Command {
 	return cmd
 }
 
-// resolveTunnelRef turns a name or an id into a tunnel id.
-//
-// A name is accepted because that is what an operator remembers, and it is unique within
-// a client -- which is also why resolving one needs to know which client is meant.
+// resolveTunnelRef turns a name or an id into a tunnel id. A name is unique only within
+// a client, so resolving one needs the client.
 func resolveTunnelRef(ctx context.Context, rest *towerclient.REST, cfg config.ClientConfig, clientID, ref string) (string, error) {
 	resp, err := rest.ListTunnels(ctx, "")
 	if err != nil {
 		return "", err
 	}
-	// An exact id match wins outright: an id is unambiguous, and a tunnel named like
-	// another's id would otherwise shadow it.
+	// An exact id match wins, or a tunnel named like another's id would shadow it.
 	for _, t := range resp.Tunnels {
 		if t.ID == ref {
 			return t.ID, nil
@@ -281,11 +260,8 @@ func resolveTunnelRef(ctx context.Context, rest *towerclient.REST, cfg config.Cl
 	}
 }
 
-// normalizeTarget accepts a bare port as shorthand for a loopback address.
-//
-// "8080" meaning "the service on this machine's port 8080" is what an operator types,
-// and a client-local target is on loopback in the overwhelmingly common case. Anything
-// containing a colon is already an address and is passed through untouched.
+// normalizeTarget accepts a bare port as shorthand for a loopback address. Anything
+// with a colon is already an address.
 func normalizeTarget(target string) string {
 	t := strings.TrimSpace(target)
 	if t == "" || strings.ContainsAny(t, ":/") {

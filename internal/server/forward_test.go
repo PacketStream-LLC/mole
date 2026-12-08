@@ -8,19 +8,13 @@ import (
 	"github.com/PacketStream-LLC/mole/internal/protocol"
 )
 
-// TestForwardedStreamIsNeverForwardedAgain is the loop prevention.
-//
-// Servers mesh, and a mesh with no hop accounting can route a stream in a cycle until
-// something exhausts. The rule that prevents it is structural: a stream arriving with
-// StreamKindForward has already crossed a server hop, and the tower names the server
-// holding the exporter's session directly, so such a stream is at its destination by
-// construction. This asserts a second hop is refused rather than attempted.
+// A forwarded stream is at its destination, so a second hop is refused. This is what
+// prevents a routing loop in the mesh.
 func TestForwardedStreamIsNeverForwardedAgain(t *testing.T) {
 	r := newDataPlane()
 	r.setServerID("server-b")
 
-	// Authorize the hop properly, so what is being tested is the hop limit and not a
-	// credential failure.
+	// A valid forward token, so the refusal is the hop limit and not a credential failure.
 	r.recordForwardOffer(protocol.ForwardOfferPayload{
 		FromServerID: "server-a",
 		TunnelID:     "tunnel-1",
@@ -32,7 +26,7 @@ func TestForwardedStreamIsNeverForwardedAgain(t *testing.T) {
 		Kind:         protocol.StreamKindForward,
 		TunnelID:     "tunnel-1",
 		ForwardToken: "forward-token",
-		// One hop is already spent. Anything above the limit must be refused outright.
+		// One hop is already spent.
 		Hops: maxForwardHops + 1,
 	})
 	if err == nil {
@@ -43,11 +37,8 @@ func TestForwardedStreamIsNeverForwardedAgain(t *testing.T) {
 	}
 }
 
-// TestForwardAtHopLimitIsRefused covers the other side of the same rule: a stream that
-// has spent its hop must not be forwarded ON, even if a forward instruction says to.
-//
-// This is what stops A -> B -> C -> ... from being possible at all. The refusal happens
-// before any peer is dialed, so a stale or wrong instruction costs nothing.
+// A stream that has spent its hop is not forwarded on even if an instruction says to,
+// and the refusal comes before any peer is dialed.
 func TestForwardAtHopLimitIsRefused(t *testing.T) {
 	r := newDataPlane()
 	r.setServerID("server-b")
@@ -67,11 +58,8 @@ func TestForwardAtHopLimitIsRefused(t *testing.T) {
 	}
 }
 
-// TestForwardToSelfIsRefused rejects the shortest possible cycle.
-//
-// The tower only sets a forward instruction when the exporter is on another server, so
-// this should never be brokered. Refusing it here means a stale or wrong instruction
-// becomes an immediate error rather than a server handing a session to itself.
+// The tower never brokers a forward to the same server, so this guards against a stale
+// or wrong instruction.
 func TestForwardToSelfIsRefused(t *testing.T) {
 	r := newDataPlane()
 	r.setServerID("server-a")
@@ -91,12 +79,8 @@ func TestForwardToSelfIsRefused(t *testing.T) {
 	}
 }
 
-// TestForwardTokenIsScopedToItsTunnel pins the authorization on the mesh hop.
-//
-// A server's address is as public to another server as it is to a client, so the
-// receiving server takes the exporter it may reach from the TOWER's offer. The token is
-// scoped to one tunnel, so a peer legitimately authorized to forward one session cannot
-// reuse the credential to reach a different exporter on the same server.
+// A forward token is scoped to one tunnel, so a peer authorized for one session cannot
+// reuse it to reach a different exporter on the same server.
 func TestForwardTokenIsScopedToItsTunnel(t *testing.T) {
 	r := newDataPlane()
 	r.recordForwardOffer(protocol.ForwardOfferPayload{
@@ -120,8 +104,7 @@ func TestForwardTokenIsScopedToItsTunnel(t *testing.T) {
 	}
 }
 
-// TestUnauthorizedForwardIsRejected checks the routing entry point, not just the token
-// store: a forward stream with no tower-issued credential must not reach an exporter.
+// A forward stream with no tower-issued credential must not reach an exporter.
 func TestUnauthorizedForwardIsRejected(t *testing.T) {
 	r := newDataPlane()
 	r.setServerID("server-b")

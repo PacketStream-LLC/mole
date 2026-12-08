@@ -28,8 +28,8 @@ func TestParseTrustedProxies(t *testing.T) {
 	}
 }
 
-// X-Forwarded-For is believed only from a trusted proxy, and read from the right: the
-// entries a client wrote itself sit to the left of what the proxies appended.
+// X-Forwarded-For is believed only from a trusted proxy and read from the
+// right: entries the client wrote sit left of what the proxies appended.
 func TestForwardedClient(t *testing.T) {
 	trusted, _ := ParseTrustedProxies([]string{"10.0.0.0/8"})
 	req := func(peer string, xff ...string) *http.Request {
@@ -61,8 +61,7 @@ func TestForwardedClient(t *testing.T) {
 		t.Error("X-Forwarded-For was believed with no trusted proxies")
 	}
 
-	// Behind Cloudflare the client is CF-Connecting-IP, one address, taken as it is --
-	// and still only from a trusted proxy.
+	// CF-Connecting-IP is one address, still believed only from a trusted proxy.
 	cf := &http.Request{RemoteAddr: "10.1.2.3:5000", Header: http.Header{"Cf-Connecting-Ip": {"203.0.113.8"}}}
 	if got := forwardedClient(cf, trusted, "CF-Connecting-IP"); got == nil || AddrPort(got).Addr().String() != "203.0.113.8" {
 		t.Errorf("CF-Connecting-IP gave %v, want 203.0.113.8", got)
@@ -73,8 +72,8 @@ func TestForwardedClient(t *testing.T) {
 	}
 }
 
-// A tcp listener behind a load balancer takes the client from the PROXY header, and
-// refuses a connection that does not send one.
+// A tcp listener behind a load balancer takes the client from the PROXY header
+// and refuses a connection without one.
 func TestTCPListenerRequiresProxyHeader(t *testing.T) {
 	tr := &tcpTransport{}
 	ln, err := tr.Listen(ListenConfig{Bind: "127.0.0.1:0", ProxyProtocol: true})
@@ -131,7 +130,6 @@ func TestTCPListenerRequiresProxyHeader(t *testing.T) {
 		t.Fatal("the stream never arrived")
 	}
 
-	// No header: refused.
 	bare, err := net.Dial("tcp", addr)
 	if err != nil {
 		t.Fatal(err)

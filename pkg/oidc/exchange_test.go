@@ -10,8 +10,7 @@ import (
 	"golang.org/x/oauth2"
 )
 
-// TestExchangePublicClientSendsVerifier verifies a public client authenticates the
-// code with the PKCE verifier in the request body and sends no client secret.
+// A public client sends the PKCE verifier in the body and no client secret.
 func TestExchangePublicClientSendsVerifier(t *testing.T) {
 	var gotForm map[string]string
 	var gotAuthz string
@@ -38,8 +37,7 @@ func TestExchangePublicClientSendsVerifier(t *testing.T) {
 	}
 }
 
-// TestExchangeConfidentialClientAuthenticates verifies a confidential client presents
-// its secret (via HTTP Basic) to the token endpoint.
+// A confidential client presents its secret with HTTP Basic.
 func TestExchangeConfidentialClientAuthenticates(t *testing.T) {
 	var gotForm map[string]string
 	var gotAuthz string

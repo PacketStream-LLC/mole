@@ -27,12 +27,8 @@ import { Input } from "@/components/ui/input";
 import { Spinner } from "@/components/ui/spinner";
 
 /**
- * TokensPage manages the credentials agents authenticate with.
- *
- * A server is not a person and cannot sign in, so it needs a long-lived token. Minting
- * one per server is what makes a credential revocable on its own -- and it is what lets a
- * deployment stop reusing the seed token, which is shared and cannot be revoked
- * individually.
+ * TokensPage manages the tokens agents authenticate with. One token per server makes
+ * each revocable on its own, unlike the shared seed token.
  */
 export function TokensPage() {
   const info = useTowerInfo();
@@ -45,8 +41,7 @@ export function TokensPage() {
   const [adding, setAdding] = useState(false);
   const [label, setLabel] = useState("");
   const [admin, setAdmin] = useState(true);
-  // The minted value, held only until the operator dismisses it. Nothing recovers it
-  // afterwards, so it is shown once and never stored.
+  // The minted value is shown once and never stored; nothing recovers it afterwards.
   const [minted, setMinted] = useState<string | null>(null);
 
   const closeCreateDialog = () => {
@@ -118,8 +113,7 @@ export function TokensPage() {
       key: "admin",
       header: "Reach",
       nowrap: true,
-      // Admin reach is the fact worth seeing at a glance: such a token can reach every
-      // owner's resources, so it is called out rather than shown as ordinary.
+      // An admin token can reach every owner's resources, so it is called out.
       render: (t) =>
         t.admin ? <Status tone="warn">admin</Status> : <Status tone="idle">owner-scoped</Status>,
     },
@@ -158,9 +152,8 @@ export function TokensPage() {
             title={`Revoke token ${t.label || t.id}?`}
             description="Any agent using it stops working immediately, and a revoked token cannot be restored."
             confirmLabel="Revoke token"
-            // Revoking the credential making this request would strand the caller, and
-            // unlike signing out there is no way to undo it. The API refuses it; saying
-            // so here is better than offering a control that fails.
+            // The API refuses to revoke the credential making the request, which would
+            // strand the caller.
             disabled={revoke.isPending || t.self}
             reason={t.self ? "This is the credential you are signed in with" : undefined}
             onConfirm={() => revoke.mutate(t.id)}
@@ -291,12 +284,7 @@ export function TokensPage() {
   );
 }
 
-/**
- * Minted shows a freshly created token once.
- *
- * Copying is offered as a control because the value is long, unmemorable, and
- * unrecoverable: a failed manual selection means minting again.
- */
+/** Minted shows a new token once, with a copy control because the value is unrecoverable. */
 function Minted({ value, onDismiss }: { value: string; onDismiss: () => void }) {
   const [copied, setCopied] = useState(false);
 

@@ -1,20 +1,8 @@
 package e2e
 
-// One RPC socket per client id, and what happens to the loser.
-//
-// The tower reaches an agent by looking its id up in the hub, so two live sockets for one
-// id would make "which one" depend on who connected last. The invariant is not the
-// question -- what matters is the FAILURE MODE when it is about to be broken.
-//
-// It used to be silent: the newcomer replaced the entry, the displaced agent stayed
-// connected believing it was reachable, and every tunnel it served went dark with nothing
-// reporting a problem. This pins that the displaced socket is now closed, so the agent
-// observes the drop and can act on it.
-//
-// The collision this used to happen through -- a consumer command borrowing the daemon's
-// id -- is fixed at the source; see e2e_consumer_identity_test.go. This covers the case
-// that remains genuinely possible: a duplicated state file, i.e. two processes both
-// believing they are the same client.
+// The tower keeps one RPC socket per client id. When a second agent connects as the same
+// id (a duplicated state file), the displaced socket must be closed so that agent sees
+// the drop.
 
 import (
 	"context"
@@ -28,8 +16,6 @@ import (
 	"github.com/PacketStream-LLC/mole/pkg/molesdk"
 )
 
-// A second agent presenting the same client id displaces the first, and the first is
-// told rather than left to believe it is still reachable.
 func TestASecondSocketForOneClientIDDisplacesTheFirstVisibly(t *testing.T) {
 	t.Parallel()
 	const token = "test-token"
@@ -38,8 +24,7 @@ func TestASecondSocketForOneClientIDDisplacesTheFirstVisibly(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
-	// Register once so the id exists, then connect twice AS that id -- what a copied
-	// state file produces.
+	// Register once so the id exists, then connect twice as that id.
 	stateFile := filepath.Join(t.TempDir(), "client.state.json")
 	runClientOnce(t, ctx, config.ClientConfig{
 		TowerURL:  towerURL,
@@ -56,9 +41,8 @@ func TestASecondSocketForOneClientIDDisplacesTheFirstVisibly(t *testing.T) {
 	if first.ID() != clientID {
 		t.Fatalf("first agent registered as %s, want the persisted %s", first.ID(), clientID)
 	}
-	// The hello is what registers a socket in the hub, and Connect returns once it has
-	// been SENT. Waiting until the tower has processed it is what makes the second
-	// connection below a genuine displacement rather than a race that could arrive first.
+	// Connect returns once the hello is sent. Wait until the tower has registered the
+	// socket, so the second connection displaces it instead of racing it.
 	waitForConnectedClient(t, ctx, towerURL, token, clientID)
 
 	second := connectSDK(t, ctx, molesdk.Options{
@@ -69,9 +53,7 @@ func TestASecondSocketForOneClientIDDisplacesTheFirstVisibly(t *testing.T) {
 		t.Fatalf("second agent registered as %s, want the same %s", second.ID(), clientID)
 	}
 
-	// The displaced socket is dropped, so the first agent can see it happened. A short
-	// wait is needed only because the drop travels back over the websocket; this lands
-	// in milliseconds when it works, and not at all when it does not.
+	// The drop travels back over the websocket, hence the short wait.
 	select {
 	case <-first.Closed():
 	case <-time.After(10 * time.Second):
@@ -79,19 +61,13 @@ func TestASecondSocketForOneClientIDDisplacesTheFirstVisibly(t *testing.T) {
 			"while the tower can no longer reach it, and nothing reports the problem")
 	}
 
-	// And the survivor is the one that is actually usable, rather than both being left
-	// in a state where neither can be relied on.
+	// The survivor is usable.
 	if _, err := second.ListTunnels(ctx, ""); err != nil {
 		t.Fatalf("the surviving agent cannot use its connection: %v", err)
 	}
 }
 
 // Deleting a client drops the socket of the agent connected as it.
-//
-// The tower has always intended this -- an agent must not keep operating on an identity
-// that no longer exists -- and it goes through the same disconnect the displacement above
-// does. It was silently ineffective for the same reason, so it is pinned here: nothing
-// else notices, because a deleted client's agent looks idle either way.
 func TestDeletingAClientDropsItsConnection(t *testing.T) {
 	t.Parallel()
 	const token = "test-token"
@@ -115,7 +91,7 @@ func TestDeletingAClientDropsItsConnection(t *testing.T) {
 	t.Cleanup(func() { _ = agent.Close() })
 
 	// Deleting before the tower has the socket registered would find nothing to
-	// disconnect and pass for the wrong reason.
+	// disconnect.
 	waitForConnectedClient(t, ctx, towerURL, token, clientID)
 
 	if got := apiDelete(t, ctx, towerURL, token, "/v1/clients/"+clientID); got != http.StatusNoContent {

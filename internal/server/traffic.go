@@ -13,29 +13,15 @@ import (
 	"github.com/PacketStream-LLC/mole/internal/protocol"
 )
 
-// Relayed traffic accounting.
-//
-// A server is the only component that carries tunnel bytes, so it is the only place
-// relayed traffic can be measured. Each bridged stream gets a meter: two atomic
-// counters the copy loops add to after every write, and nothing else on the hot path.
-// A collector walks the meters on a timer, takes what each has moved since the last
-// walk, and reports those deltas to the tower, which decides who they belong to.
-//
-// Two properties are deliberate:
-//
-//   - A stream that ends is still reported. Its meter stays registered, marked closed,
-//     until the next collection takes its final delta and only then drops it. A stream
-//     that opens and closes between two collections is therefore counted, and so are
-//     the last bytes of every stream.
-//   - The counters are cumulative and the collector remembers what it already took, so
-//     a slow or failed report never loses bytes: they are simply in the next delta.
+// Relayed traffic accounting. Each bridged stream has a meter the copy loops add to. A
+// collector reports each meter's delta to the tower on a timer. A closed meter stays
+// registered until its final delta is taken, and counters are cumulative, so a short
+// stream or a failed report loses no bytes.
 
-// maxPendingTrafficReports bounds how many unacknowledged reports a server keeps while
-// the tower is unreachable: an hour at the default interval. Past that the oldest are
-// dropped, because a server that cannot reach its tower must not grow without bound.
+// maxPendingTrafficReports is how many unacknowledged reports are kept while the tower
+// is unreachable, an hour at the default interval. Past that the oldest are dropped.
 const maxPendingTrafficReports = 240
 
-// trafficReportTimeout bounds one report round trip.
 const trafficReportTimeout = 10 * time.Second
 
 // streamOrigin is where a consumer's stream came from and arrived, as the server it
@@ -45,7 +31,6 @@ type streamOrigin struct {
 	protocol string
 }
 
-// originOf reads the origin of a stream that arrived on conn.
 func originOf(conn net.Conn) streamOrigin {
 	o := streamOrigin{src: addrPort(conn.RemoteAddr()), dst: addrPort(conn.LocalAddr())}
 	switch conn.RemoteAddr().(type) {
@@ -57,8 +42,8 @@ func originOf(conn net.Conn) streamOrigin {
 	return o
 }
 
-// addrPort returns an IP address and port, or the zero value for an address that has
-// none, such as WebRTC's before ICE has selected a pair.
+// addrPort returns the zero value for an address without an IP and port, such as
+// WebRTC's before ICE has selected a pair.
 func addrPort(a net.Addr) netip.AddrPort {
 	switch a := a.(type) {
 	case *net.TCPAddr:
@@ -69,7 +54,7 @@ func addrPort(a net.Addr) netip.AddrPort {
 	return netip.AddrPort{}
 }
 
-// String forms an address the way StreamHello carries it, or "" for none.
+// addrString forms an address the way StreamHello carries it, or "" for none.
 func addrString(ap netip.AddrPort) string {
 	if !ap.IsValid() {
 		return ""
@@ -77,33 +62,28 @@ func addrString(ap netip.AddrPort) string {
 	return netip.AddrPortFrom(ap.Addr().Unmap(), ap.Port()).String()
 }
 
-// streamMeter counts the bytes one bridged stream carries.
 type streamMeter struct {
 	sessionID string
 	tunnelID  string
 	leg       protocol.TrafficLeg
 	origin    streamOrigin
-	// denyReason is set on the meter of a stream that was refused. It carries no
-	// bytes and is reported once, as a denial.
+	// denyReason is set on a refused stream, which is reported once as a denial.
 	denyReason string
 
-	// up counts consumer -> exporter bytes and down the reverse. They are written by
-	// the two copy loops and read by the collector, so they are atomic.
+	// up counts consumer -> exporter bytes and down the reverse.
 	up, down atomic.Uint64
 	// closed is set once the bridge has returned, after which up and down are final.
 	closed atomic.Bool
 
-	// What the collector has already reported, and whether it reported the stream
-	// opening. Only the collector touches these, under trafficMeter.mu.
+	// What the collector has already reported. Only the collector touches these, under
+	// trafficMeter.mu.
 	reportedUp, reportedDown uint64
 	openReported             bool
 }
 
-// close marks the stream finished. Its counters are final from here on.
 func (m *streamMeter) close() { m.closed.Store(true) }
 
-// trafficMeter holds the meters of every stream this server is bridging, or has
-// bridged since the last collection.
+// trafficMeter holds the meters of every stream bridged since the last collection.
 type trafficMeter struct {
 	mu      sync.Mutex
 	streams map[*streamMeter]struct{}
@@ -113,7 +93,6 @@ func newTrafficMeter() *trafficMeter {
 	return &trafficMeter{streams: make(map[*streamMeter]struct{})}
 }
 
-// open registers a meter for a stream about to be bridged on the given segment.
 func (t *trafficMeter) open(hello protocol.StreamHello, leg protocol.TrafficLeg, origin streamOrigin) *streamMeter {
 	m := &streamMeter{sessionID: hello.SessionID, tunnelID: hello.TunnelID, leg: leg, origin: origin}
 	t.mu.Lock()
@@ -122,7 +101,6 @@ func (t *trafficMeter) open(hello protocol.StreamHello, leg protocol.TrafficLeg,
 	return m
 }
 
-// deny records a consumer stream this server refused, and why.
 func (t *trafficMeter) deny(hello protocol.StreamHello, origin streamOrigin, reason string) {
 	m := &streamMeter{
 		sessionID: hello.SessionID, tunnelID: hello.TunnelID, leg: protocol.TrafficLegConsumer,
@@ -134,9 +112,8 @@ func (t *trafficMeter) deny(hello protocol.StreamHello, origin streamOrigin, rea
 	t.mu.Unlock()
 }
 
-// trafficKey is what a record is merged by. The origin is part of it, so streams of
-// one session from different addresses stay apart -- as do denials with different
-// reasons.
+// trafficKey is what records are merged by. Origin and deny reason are part of it, so
+// streams from different addresses and denials for different reasons stay apart.
 type trafficKey struct {
 	sessionID  string
 	leg        protocol.TrafficLeg
@@ -144,17 +121,16 @@ type trafficKey struct {
 	denyReason string
 }
 
-// collect takes every meter's delta since the previous collection, merged per session
-// and leg, and forgets the streams that have ended.
+// collect takes every meter's delta since the previous collection, merged by
+// trafficKey, and forgets the streams that have ended.
 func (t *trafficMeter) collect() []protocol.TrafficRecord {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 
 	merged := make(map[trafficKey]*protocol.TrafficRecord)
 	for m := range t.streams {
-		// Read closed BEFORE the counters. Every add happens before the close, so a
-		// stream seen closed here has counters that can no longer change, and its
-		// delta taken below is its last one.
+		// Read closed before the counters: every add happens before the close, so a stream
+		// seen closed here has final counters.
 		closed := m.closed.Load()
 		up, down := m.up.Load(), m.down.Load()
 
@@ -193,8 +169,7 @@ func (t *trafficMeter) collect() []protocol.TrafficRecord {
 
 	records := make([]protocol.TrafficRecord, 0, len(merged))
 	for _, rec := range merged {
-		// A long-lived idle stream has nothing new to say; reporting it every window
-		// would only grow the tower's input.
+		// An idle stream has nothing to report.
 		if rec.BytesUp == 0 && rec.BytesDown == 0 && rec.StreamsOpened == 0 && rec.StreamsClosed == 0 &&
 			rec.StreamsDenied == 0 {
 			continue
@@ -204,10 +179,8 @@ func (t *trafficMeter) collect() []protocol.TrafficRecord {
 	return records
 }
 
-// meteredWriter counts what it writes into a meter counter.
-//
-// It wraps the WRITE side so the count is what actually left this server, not what was
-// read and then failed to be delivered.
+// meteredWriter wraps the write side, so the count is what left this server and not
+// what was read and then failed to be delivered.
 type meteredWriter struct {
 	w io.Writer
 	n *atomic.Uint64
@@ -221,8 +194,8 @@ func (mw meteredWriter) Write(p []byte) (int, error) {
 	return n, err
 }
 
-// trafficReporter sends collected traffic to the tower, keeping what the tower has not
-// acknowledged so a dropped connection loses nothing.
+// trafficReporter sends collected traffic to the tower and keeps what the tower has not
+// acknowledged.
 type trafficReporter struct {
 	meter *trafficMeter
 	send  func(context.Context, protocol.TrafficReportPayload) error
@@ -240,16 +213,15 @@ func newTrafficReporter(meter *trafficMeter, send func(context.Context, protocol
 	return &trafficReporter{
 		meter: meter,
 		send:  send,
-		// Start from the clock rather than zero, so a restarted server's reports are
-		// never mistaken by the tower for ones it has already taken.
+		// Start from the clock, so the tower does not mistake a restarted server's reports for
+		// ones it has already taken.
 		seq:         uint64(now.UnixNano()),
 		windowStart: now,
 	}
 }
 
-// flush collects the window that just ended and sends it along with anything still
-// unacknowledged, oldest first. It stops at the first failure so the order the tower
-// sees sequence numbers in never goes backwards.
+// flush sends the window that ended plus anything unacknowledged, oldest first. It
+// stops at the first failure so the tower never sees sequence numbers go backwards.
 func (r *trafficReporter) flush(ctx context.Context) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -285,7 +257,6 @@ func (r *trafficReporter) flush(ctx context.Context) {
 	}
 }
 
-// run flushes on every interval until ctx ends.
 func (r *trafficReporter) run(ctx context.Context, interval time.Duration) {
 	ticker := time.NewTicker(interval)
 	defer ticker.Stop()

@@ -31,8 +31,8 @@ func listedClient(t *testing.T, ctx context.Context, towerURL, token, id string)
 	return protocol.ClientInfo{}
 }
 
-// A rename made through the API outlives the client re-registering, which it does on
-// every reconnect with the name it reports; dropping the rename returns to that name.
+// A rename made through the API survives the client re-registering with the name it
+// reports; dropping the rename returns to that name.
 func TestClientRenameSurvivesReregistration(t *testing.T) {
 	t.Parallel()
 	const token = "test-token"

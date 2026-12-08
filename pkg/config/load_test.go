@@ -7,8 +7,6 @@ import (
 	"testing"
 )
 
-// TestLoadRoleExplicitMissingErrors verifies that an explicitly requested config
-// path that does not exist is an error.
 func TestLoadRoleExplicitMissingErrors(t *testing.T) {
 	cfg := DefaultClient()
 	err := LoadRole(filepath.Join(t.TempDir(), "nope.json"), ClientConfigPaths(), &cfg)
@@ -17,11 +15,8 @@ func TestLoadRoleExplicitMissingErrors(t *testing.T) {
 	}
 }
 
-// TestLoadRoleDefaultMissingSkipped verifies a missing default path is silently
-// skipped, leaving defaults intact.
 func TestLoadRoleDefaultMissingSkipped(t *testing.T) {
 	cfg := DefaultClient()
-	// Use a default path that certainly does not exist.
 	missingDefault := filepath.Join(t.TempDir(), "absent-default.json")
 	if err := LoadRole("", []string{missingDefault}, &cfg); err != nil {
 		t.Fatalf("LoadRole with missing default should not error: %v", err)
@@ -31,8 +26,7 @@ func TestLoadRoleDefaultMissingSkipped(t *testing.T) {
 	}
 }
 
-// A []string field tagged for env must actually be settable from env. Before slice
-// support these were silently ignored, which reads as "the variable had no effect".
+// A []string field tagged for env is settable from env.
 func TestLoadRoleParsesStringSliceFromEnv(t *testing.T) {
 	cases := map[string][]string{
 		"stun:a.example:3478":                          {"stun:a.example:3478"},
@@ -140,24 +134,16 @@ func TestDefaultServerListensOnWebsocket(t *testing.T) {
 	if cfg.TCPListen != "" {
 		t.Error("tcp needs its own published port, so it must be opt-in")
 	}
-	// WebRTC is the exception among the transports: it needs no address configured
-	// because it binds no port, so there is nothing for an operator to get right and no
-	// reason to make them ask for it.
+	// WebRTC binds no port, so it is on without an address configured.
 	if cfg.DisableWebRTC {
 		t.Error("the webrtc transport should be open by default")
 	}
 }
 
-// A client must listen on NOTHING, and there must be no way to ask it to.
-//
-// This is the guard on the inversion. The old default advertised "127.0.0.1:0" -- a
-// loopback address, reachable only from the client's own machine, handed to consumers
-// as if it were routable. It only ever worked because tests shared a network namespace.
-// A client is reachable now by dialing out and holding the session, so the honest
-// default is no listener at all.
+// A client listens on nothing, and there is no way to ask it to.
 func TestClientHasNoListenConfiguration(t *testing.T) {
-	// The listen fields must not exist on a ClientConfig at all: leaving them present
-	// but ignored would be an invitation to set one and expect it to work.
+	// The listen fields must not exist on ClientConfig: present but ignored would
+	// invite setting one.
 	for _, name := range []string{"WSListen", "TCPListen", "PublicIPOverride"} {
 		if _, found := reflect.TypeOf(ClientConfig{}).FieldByName(name); found {
 			t.Errorf("ClientConfig still has %s: a client never listens, so there must "+
@@ -178,14 +164,12 @@ func TestClientHasNoListenConfiguration(t *testing.T) {
 		t.Fatalf("LoadRole: %v", err)
 	}
 
-	// The peer-to-peer path is available by default and still binds nothing, which is
-	// why it is not a listener: both peers dial out and ICE negotiates between them.
+	// The peer-to-peer path is on by default and binds nothing.
 	if cfg.DisableWebRTC {
 		t.Error("the peer-to-peer path should be available by default")
 	}
 }
 
-// TestLoadRoleReadsFileThenEnv verifies file values load and env overrides win.
 func TestLoadRoleReadsFileThenEnv(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "client.json")
@@ -199,18 +183,16 @@ func TestLoadRoleReadsFileThenEnv(t *testing.T) {
 	if err := LoadRole(path, ClientConfigPaths(), &cfg); err != nil {
 		t.Fatalf("LoadRole: %v", err)
 	}
-	// Env override wins over the file value.
 	if cfg.TowerURL != "http://env:9090" {
 		t.Errorf("TowerURL = %q, want env override", cfg.TowerURL)
 	}
-	// File value with no env override is retained.
 	if cfg.Name != "from-file" {
 		t.Errorf("Name = %q, want from-file", cfg.Name)
 	}
 }
 
-// allow_ingress is unset unless given, which allows ingress, and only an explicit
-// value -- from the environment or the file -- turns it off.
+// allow_ingress is unset unless given, which allows ingress. Only an explicit value
+// from the environment or the file turns it off.
 func TestAllowIngressDefaultsToAllowed(t *testing.T) {
 	cfg := DefaultServer()
 	if err := LoadRole("", nil, &cfg); err != nil {

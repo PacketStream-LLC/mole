@@ -59,11 +59,11 @@ export function UsersPage() {
   const [admin, setAdmin_] = useState(false);
   const [formError, setFormError] = useState("");
   const [adding, setAdding] = useState(false);
-  // Held at page level so one dialog serves every row, rather than one per row.
+  // Held at page level so one dialog serves every row.
   const [resetting, setResetting] = useState<User | null>(null);
 
-  // The signed-in account is excluded from destructive actions: the server refuses
-  // them anyway, so disabling the controls explains why instead of erroring.
+  // The server refuses destructive actions on the signed-in account, so the controls
+  // are disabled for it.
   const selfID = info.data?.user_id;
 
   if (info.isLoading) {
@@ -191,8 +191,7 @@ export function UsersPage() {
             {
               label: u.admin ? "Revoke admin" : "Make admin",
               icon: <ShieldIcon />,
-              // The server refuses to let an admin demote themselves, so the option is
-              // withheld rather than offered and then rejected.
+              // The server refuses to let an admin demote themselves.
               disabled: setAdmin.isPending || u.id === selfID,
               onSelect: () => setAdmin.mutate({ id: u.id, admin: !u.admin }),
             },
@@ -359,10 +358,8 @@ export function UsersPage() {
 }
 
 /**
- * ResetPassword collects the new password in a dialog.
- *
- * Setting a password also ends that account's sessions, so the dialog says so before
- * the field rather than after the fact.
+ * ResetPassword collects the new password in a dialog, which warns that setting one also
+ * ends that account's sessions.
  */
 function ResetPassword({
   user,

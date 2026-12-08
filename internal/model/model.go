@@ -1,69 +1,46 @@
-// Package model contains the GORM-backed persistence models for the mole
-// tower. Keeping them in a dedicated package lets both the tower and the
-// ownership implementation share them without an import cycle.
+// Package model contains the GORM-backed persistence models for the mole tower, shared
+// by the tower and the ownership implementation.
 //
-// # Why string fields carry explicit sizes
-//
-// These models run on SQLite, PostgreSQL and MySQL/MariaDB. GORM's MySQL driver
-// already sizes an INDEXED string to varchar(191) on its own, so the tags on indexed
-// columns document that bound rather than create it. The tags that change behaviour
-// are the ones on unindexed columns: those default to longtext, which costs an
-// off-page allocation and cannot be indexed later without a migration.
-//
-// 191 is the recurring bound because MySQL limits an index key to 767 bytes on older
-// row formats, and utf8mb4 costs four bytes per character: 767/4 = 191.
+// The models run on SQLite, PostgreSQL and MySQL/MariaDB. Unindexed string columns
+// carry explicit sizes because MySQL would otherwise make them longtext. 191 is the
+// bound for indexed ones: MySQL limits an index key to 767 bytes on older row formats
+// and utf8mb4 costs four bytes per character.
 package model
 
 import "time"
 
-// Client is an edge agent. It signs in to the tower, may export local services
-// as tunnels, and can connect to tunnels it owns. It is scoped to an owner; the
-// OwnerID is supplied by the auth resolver and the tower never decides it.
+// Client is an edge agent. It signs in to the tower, may export local services as
+// tunnels, and can connect to tunnels it owns. The OwnerID is supplied by the auth
+// resolver and the tower never decides it.
 //
-// # Ephemeral clients
-//
-// An EPHEMERAL client only consumes. It exports nothing, so it has no target to
-// protect and nothing to attach to a server, which is what makes it safe to hand out
-// to a browser: the credential it carries can reach tunnels its owner already owns,
-// and grants no way to publish a new one.
-//
-// Its lifetime is enforced here rather than by convention. A browser tab cannot be
-// relied upon to announce that it closed -- the user closes the laptop, the network
-// drops, the page navigates away -- so an ephemeral client holds a LEASE it must keep
-// renewing. ExpiresAt is when the tower stops honouring it, and an expired row is
-// reaped. Without that, one row would accumulate per page load, permanently, since an
-// ordinary client's row is only ever removed by an explicit delete.
+// An ephemeral client only consumes, which makes its credential safe to hand to a
+// browser. It holds a lease it must keep renewing, because a browser tab cannot be
+// relied on to say it closed. A row past ExpiresAt is reaped.
 type Client struct {
 	ID      string `gorm:"primaryKey;size:64"`
 	OwnerID string `gorm:"index;size:191"`
 	Name    string `gorm:"size:191"`
-	// ReportedName is the name the client registers with, kept apart from Name so a
-	// rename made through the API survives the client re-registering on every
-	// reconnect: Renamed pins Name, and dropping the rename falls back to this.
+	// ReportedName is the name the client registers with. It is kept apart from Name so a
+	// rename made through the API survives the client re-registering: Renamed pins Name,
+	// and dropping the rename falls back to this.
 	ReportedName string `gorm:"size:191"`
 	Renamed      bool
-	// Ephemeral marks a consume-only client. It cannot export tunnels and must hold a
-	// live lease, so it is stored rather than inferred from ExpiresAt: "has a
-	// deadline" and "may not export" are separate claims, and reading one off the
-	// other would silently grant export rights to any row whose lease was cleared.
+	// Ephemeral marks a consume-only client. It is stored and not inferred from ExpiresAt,
+	// so clearing a lease can never grant export rights.
 	Ephemeral bool `gorm:"index"`
-	// ExpiresAt is when this client's lease lapses. NULL means no lease and no
-	// expiry, which is every ordinary client -- a long-lived agent an operator
-	// deletes deliberately. Indexed because the reaper's only query is over it.
+	// ExpiresAt is when this client's lease lapses. NULL means no lease, which is every
+	// ordinary client. Indexed for the reaper's query.
 	ExpiresAt *time.Time `gorm:"index"`
 	CreatedAt time.Time
 	UpdatedAt time.Time
 	Tunnels   []Tunnel `gorm:"foreignKey:ClientID"`
 }
 
-// Tunnel is a forwardable endpoint exported by a client. The Target is the
-// client-local address and is never exposed to consumers.
+// Tunnel is a forwardable endpoint exported by a client. The Target is the client-local
+// address and is never exposed to consumers.
 //
-// Mode selects how the bytes travel: "relayed" (the default) routes them through a
-// server, which the exporting client holds an outbound session to; "direct" is
-// peer-to-peer over WebRTC, where both peers dial out and ICE negotiates a path with no
-// server in between, falling back to relayed when that cannot be negotiated. Neither
-// mode dials the exporting client at an address -- a client never listens.
+// Mode is "relayed" (the default), where bytes go through a server, or "direct",
+// peer-to-peer over WebRTC with a fallback to relayed.
 type Tunnel struct {
 	ID       string `gorm:"primaryKey;size:64"`
 	ClientID string `gorm:"index;uniqueIndex:idx_tunnel_client_name;size:64"`
@@ -77,18 +54,16 @@ type Tunnel struct {
 	UpdatedAt     time.Time
 }
 
-// Server is a server agent: it can reach any tunnel the tower knows about, and carries
-// the bytes for relayed tunnels. It is the only role that listens, so it is what both
-// ends of a tunnel dial out to. A server is scoped to an owner.
+// Server is a server agent: it can reach any tunnel the tower knows about and carries
+// the bytes for relayed tunnels. A server is scoped to an owner.
 type Server struct {
 	ID          string `gorm:"primaryKey;size:64"`
 	OwnerID     string `gorm:"index;size:191"`
 	Name        string `gorm:"size:191"`
 	Maintenance bool   `gorm:"not null;default:false"`
-	// Ephemeral marks a server whose identity lasts one run: it registers fresh on
-	// every start and removes its own row when it stops. LastSeenAt is when the tower
-	// last saw it connected; one that has been gone longer than the tower's server
-	// grace without deleting itself died, and its row is removed.
+	// Ephemeral marks a server whose identity lasts one run: it registers fresh on every
+	// start and removes its own row when it stops. LastSeenAt is when the tower last saw
+	// it connected. A row gone longer than the tower's server grace is removed.
 	Ephemeral  bool       `gorm:"index"`
 	LastSeenAt *time.Time `gorm:"index"`
 	CreatedAt  time.Time
@@ -96,17 +71,13 @@ type Server struct {
 }
 
 // TrafficMinute is the relayed traffic one server carried for one session and leg in
-// one minute. It is the standalone store for traffic statistics; a deployment at
-// scale streams the same events to Kafka and ClickHouse instead and leaves this empty.
+// one minute. Rows are keyed by (bucket, session, server, leg) and every report for the
+// same key adds to the row.
 //
-// Rows are keyed by (bucket, session, server, leg) and ACCUMULATE: every report for
-// the same key adds to the row rather than inserting another, so a minute costs one
-// row per session no matter how many reports it took.
-//
-// The bucket is Unix seconds at the start of the minute rather than a timestamp, so
-// grouping into wider steps is integer arithmetic that SQLite, PostgreSQL and MySQL all
-// evaluate the same way. Owner and consumer are stored as they were when the bytes
-// moved, so deleting a client later does not reattribute its history.
+// The bucket is Unix seconds at the start of the minute, so grouping into wider steps
+// is integer arithmetic that every engine evaluates the same way. Owner and consumer
+// are stored as they were when the bytes moved, so deleting a client later does not
+// reattribute its history.
 type TrafficMinute struct {
 	ID        uint64 `gorm:"primaryKey;autoIncrement"`
 	Bucket    int64  `gorm:"not null;uniqueIndex:idx_traffic_minute_key,priority:1;index:idx_traffic_owner_bucket,priority:2;index:idx_traffic_tunnel_bucket,priority:2;index:idx_traffic_consumer_owner_bucket,priority:2"`

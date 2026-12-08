@@ -12,65 +12,47 @@ import (
 	"github.com/PacketStream-LLC/mole/internal/transport"
 )
 
-// rpcConn is the tower-side view of a single agent's RPC websocket. It
-// serializes writes and dispatches inbound messages to waiters and handlers.
+// rpcConn is the tower-side view of one agent's RPC websocket.
 type rpcConn struct {
 	id   string
 	role protocol.Role
-	// admin records that the credential which opened this socket was administrative,
-	// which is what grants reach across owners.
+	// admin comes from the credential that opened the socket and grants reach across owners.
 	admin  bool
 	userID string
-	// endpoints are the ways this agent advertised that it can be REACHED, one per
-	// transport it has open. Only a SERVER ever has any: a client does not
-	// listen, so it has no address to advertise.
-	//
-	// Guarded by epMu because an agent may re-announce at any time (a signaling-based
-	// transport only learns its address after registration), while broker requests on
-	// other goroutines read it.
+	// endpoints is how this agent can be reached, one per open transport. Only a server
+	// has any. Guarded by epMu: an agent may re-announce at any time.
 	epMu      sync.RWMutex
 	endpoints []protocol.Endpoint
 	// peerURL is where other servers reach this server directly; see
 	// protocol.AnnouncePayload.PeerURL.
 	peerURL string
-	// attachedTo is the server id this agent (an exporting client) holds an
-	// open outbound session to, or empty if it has not attached.
-	//
-	// This is a client's substitute for an address: the client cannot be dialed, but
-	// the server on the far end of its held session can, and that server can open a
-	// stream back down to it. Guarded by epMu alongside endpoints, since both answer
-	// the same question of how to reach this agent.
+	// attachedTo is the server an exporting client holds its outbound session to, or
+	// empty. Guarded by epMu.
 	attachedTo  string
 	maintenance bool
-	// draining is set when a server announces it is shutting down. Unlike maintenance
-	// it does not cut the server off: exporters already attached keep being served
-	// through it until they have re-attached elsewhere, which is what makes a restart
-	// lose no sessions. It lives only as long as this connection.
+	// draining marks a server that is shutting down. Unlike maintenance it keeps serving
+	// the exporters attached to it until they re-attach elsewhere.
 	draining bool
-	// denyIngress is set when a server announced AllowIngress false: no client is
-	// given it. Zero allows ingress, as for a server that never announced it.
+	// denyIngress is set when a server announced AllowIngress false. The zero value
+	// allows ingress.
 	denyIngress bool
-	// transports are the transports this agent can DIAL, best-first. The tower
-	// intersects these with the far side's endpoints when brokering.
+	// transports are the transports this agent can dial, best first.
 	transports []string
-	// peerToPeer reports that this agent answers peer-to-peer (WebRTC) offers, so a
-	// "direct" session may be brokered to it.
+	// peerToPeer means the agent answers WebRTC offers, so a direct session may be
+	// brokered to it.
 	peerToPeer bool
 
-	// connID identifies this socket, so the towers of a cluster can tell an agent's
-	// current socket from one it had before reconnecting.
+	// connID tells an agent's current socket from one it had before reconnecting.
 	connID string
-	// remote is set when this stands for a socket ANOTHER tower holds (see cluster.go).
-	// Sending to it, offering to it and disconnecting it then go through that tower,
-	// and its fields are the record that tower published.
+	// remote is set when another tower holds the socket (see cluster.go). Sends, offers
+	// and disconnects then go through that tower.
 	remote *remoteRef
-	// changed, when set, is told after the agent's advertised state changes, so the
-	// other towers of a cluster learn of it.
+	// changed, when set, is called after the advertised state changes so the other
+	// towers learn of it.
 	changed func(*rpcConn)
 
 	nc *transport.RPCConn
-	// deadline, when the underlying socket supports it, is how a blocked read is
-	// unblocked from another goroutine. See disconnect for why a Close is not enough.
+	// deadline unblocks a blocked read from another goroutine; see disconnect.
 	deadline readDeadliner
 	writeMu  sync.Mutex
 	released bool
@@ -87,13 +69,12 @@ func (c *rpcConn) release() {
 	c.writeMu.Unlock()
 }
 
-// readDeadliner is the part of a socket disconnect needs: setting a read deadline in the
-// past is the portable way to make another goroutine's blocked read return.
+// A read deadline in the past is the portable way to make another goroutine's blocked
+// read return.
 type readDeadliner interface {
 	SetReadDeadline(t time.Time) error
 }
 
-// send writes an envelope to the agent.
 func (c *rpcConn) send(env protocol.Envelope) error {
 	if c.remote != nil {
 		return c.remote.deliver(c, env)
@@ -110,26 +91,10 @@ func (c *rpcConn) send(env protocol.Envelope) error {
 	return c.nc.WriteMessage(data)
 }
 
-// disconnect drops the agent's socket, so it cannot keep operating on an identity the
-// tower no longer holds for it -- a deleted client, or one displaced by a second socket
-// claiming the same id.
-//
-// Closing the websocket is not sufficient on its own, which is worth stating because it
-// looks like it should be. These sockets are HIJACKED fasthttp connections, and
-// fasthttp's hijacked net.Conn has a Close that does nothing unless the server was
-// configured to keep hijacked connections: the real close happens when the hijack
-// handler returns. So a Close here returned nil and left the connection running, and the
-// agent on the far end never learned anything had happened.
-//
-// What actually ends it is making the read loop return, since that returns the handler.
-// Expiring the read deadline is how a blocked ReadMessage is unblocked from another
-// goroutine -- the read fails, serveRPC returns and deregisters the connection, and
-// fasthttp closes the socket for real. The Close call is kept as well: it is what ends
-// the connection for any transport whose Close is not a no-op.
-//
-// The lock is held throughout, and serveRPC takes it to mark the connection exited
-// before its handler returns: once the handler returns fasthttp reclaims the hijacked
-// socket, and touching it after that would race with the reclaim.
+// disconnect drops the agent's socket. These are hijacked fasthttp connections whose
+// Close does nothing until the handler returns, so the read deadline is expired to
+// make serveRPC return. The lock is held throughout and exited takes it, so the
+// socket is not touched after fasthttp reclaims it.
 func (c *rpcConn) disconnect() {
 	if c.remote != nil {
 		c.remote.disconnect(c)
@@ -142,8 +107,7 @@ func (c *rpcConn) disconnect() {
 	}
 	c.closed = true
 	if c.deadline != nil {
-		// In the past, so a read already blocked in the kernel returns immediately
-		// rather than at some point in the future.
+		// In the past, so a read already blocked returns immediately.
 		_ = c.deadline.SetReadDeadline(time.Now().Add(-time.Second))
 	}
 	_ = c.nc.Close()
@@ -157,7 +121,6 @@ func (c *rpcConn) exited() {
 	c.mu.Unlock()
 }
 
-// register a waiter for a correlated reply id.
 func (c *rpcConn) await(id string) chan protocol.Envelope {
 	ch := make(chan protocol.Envelope, 1)
 	c.mu.Lock()
@@ -166,21 +129,14 @@ func (c *rpcConn) await(id string) chan protocol.Envelope {
 	return ch
 }
 
-// offerTimeout bounds how long the tower waits for an agent to acknowledge a
-// broker offer. It is generous because the agent only has to record a ticket, and
-// exceeding it means the agent is wedged rather than slow.
+// offerTimeout bounds the wait for an offer ack. The agent only has to record a
+// ticket, so exceeding it means the agent is wedged.
 const offerTimeout = 10 * time.Second
 
-// sendOfferAndWait pushes an offer of the given type and blocks until the agent
-// acknowledges that it has recorded the credential.
-//
-// Waiting is the point. The offer and the requester's response travel on two
-// independent sockets, so answering the requester immediately lets it connect before
-// the far side has stored the credential -- which the far side then rejects as invalid.
-// Ordering the two is what makes a brokered session reliable rather than usually fine.
-//
-// It serves both directions: a broker offer to the side that will serve a consumer, and
-// an attach offer to a server that is about to receive an exporter.
+// sendOfferAndWait pushes an offer and blocks until the agent acknowledges that it
+// recorded the credential. The offer and the requester's response travel on separate
+// sockets, so without the wait the requester could connect before the credential is
+// stored.
 func (c *rpcConn) sendOfferAndWait(ctx context.Context, sessionID string, payload []byte, msgType protocol.MessageType) error {
 	if c.remote != nil {
 		return c.remote.offer(ctx, c, protocol.Envelope{Type: msgType, ID: sessionID, Payload: payload})
@@ -214,17 +170,8 @@ func (c *rpcConn) forget(id string) {
 	c.mu.Unlock()
 }
 
-// pickEndpoint chooses how a consumer should reach this SERVER.
-//
-// It returns the first endpoint this agent has open that the consumer can also
-// dial, honouring the consumer's own preference order (best-first). The tower does
-// not parse the address it hands over -- only the transport name is meaningful here,
-// which is what keeps the tower from needing to understand any transport.
-//
-// The consumer's role matters too: an endpoint may be meant only for other servers,
-// or only for clients.
-//
-// Only a server has endpoints, so this is never called on a client.
+// pickEndpoint returns the first endpoint of this server the consumer can dial, in
+// the consumer's preference order.
 func (c *rpcConn) pickEndpoint(consumer *rpcConn) (protocol.Endpoint, bool) {
 	eps := c.dialableEndpoints(consumer)
 	if len(eps) == 0 {
@@ -233,9 +180,8 @@ func (c *rpcConn) pickEndpoint(consumer *rpcConn) (protocol.Endpoint, bool) {
 	return eps[0], true
 }
 
-// dialableEndpoints lists every endpoint of this server the consumer can dial, best
-// first by the consumer's preference. The first is what pickEndpoint chooses; the
-// rest are what the consumer falls back to when it cannot reach that one.
+// dialableEndpoints lists the endpoints of this server the consumer can dial, best
+// first by the consumer's preference. Those after the first are fallbacks.
 func (c *rpcConn) dialableEndpoints(consumer *rpcConn) []protocol.Endpoint {
 	c.epMu.RLock()
 	defer c.epMu.RUnlock()
@@ -272,7 +218,6 @@ func (c *rpcConn) peer() string {
 	return c.peerURL
 }
 
-// setAttachedTo records which server this exporting client holds a session to.
 func (c *rpcConn) setAttachedTo(serverID string) {
 	c.epMu.Lock()
 	c.attachedTo = serverID
@@ -280,7 +225,6 @@ func (c *rpcConn) setAttachedTo(serverID string) {
 	c.notify()
 }
 
-// serverAttachment returns the server id this agent is attached to.
 func (c *rpcConn) serverAttachment() string {
 	c.epMu.RLock()
 	defer c.epMu.RUnlock()
@@ -294,7 +238,6 @@ func (c *rpcConn) endpointList() []protocol.Endpoint {
 	return append([]protocol.Endpoint(nil), c.endpoints...)
 }
 
-// endpointsFor returns the endpoints an agent of the given role may use.
 func (c *rpcConn) endpointsFor(role protocol.Role) []protocol.Endpoint {
 	c.epMu.RLock()
 	defer c.epMu.RUnlock()
@@ -307,18 +250,15 @@ func (c *rpcConn) endpointsFor(role protocol.Role) []protocol.Endpoint {
 	return out
 }
 
-// reachable reports whether this agent advertised any way to be reached at all and
-// is not held out of service for maintenance. Only a server ever is.
+// reachable reports whether a server advertises an endpoint and is not in maintenance.
 func (c *rpcConn) reachable() bool {
 	c.epMu.RLock()
 	defer c.epMu.RUnlock()
 	return len(c.endpoints) > 0 && !c.maintenance
 }
 
-// selectable reports whether this server may be chosen for something NEW -- a client
-// attaching, or a consumer entering the mesh through it. A draining server is reachable
-// (it still carries the exporters attached to it until they have moved) but is never
-// chosen again.
+// selectable reports whether this server may be chosen for something new. A draining
+// server is reachable but never chosen again.
 func (c *rpcConn) selectable() bool {
 	c.epMu.RLock()
 	defer c.epMu.RUnlock()
@@ -326,19 +266,15 @@ func (c *rpcConn) selectable() bool {
 }
 
 // takesIngress reports whether a client may be given this server now: it allows
-// ingress (see allowsIngress), and is not in maintenance or draining. Only such a
-// server is discovered, attached to, or sent evicted and rebalanced clients. One that
-// does not allow ingress still forwards between servers, but no client is given it.
+// ingress and is neither in maintenance nor draining.
 func (c *rpcConn) takesIngress() bool {
 	c.epMu.RLock()
 	defer c.epMu.RUnlock()
 	return !c.maintenance && !c.draining && c.allowsIngressLocked()
 }
 
-// allowsIngress reports whether this server takes clients at all, whatever its state:
-// it did not announce AllowIngress false, and advertises an endpoint for clients. It
-// is what users are shown; any other server is an internal mesh hop only callers with
-// global reach (an admin or M2M) see.
+// allowsIngress reports whether this server takes clients at all, whatever its
+// state. One that does not is a mesh hop only callers with global reach see.
 func (c *rpcConn) allowsIngress() bool {
 	c.epMu.RLock()
 	defer c.epMu.RUnlock()
@@ -364,7 +300,6 @@ func (c *rpcConn) allowsIngressLocked() bool {
 	return false
 }
 
-// setDraining marks a server that announced it is shutting down.
 func (c *rpcConn) setDraining() {
 	c.epMu.Lock()
 	c.draining = true
@@ -402,9 +337,6 @@ func (c *rpcConn) inMaintenance() bool {
 	return c.maintenance
 }
 
-// canDial reports whether this agent listed the named transport among those it can
-// dial. It is how the tower decides whether a peer-to-peer path is even possible
-// before trying to broker one.
 func (c *rpcConn) canDial(name string) bool {
 	for _, t := range c.transports {
 		if t == name {
@@ -414,16 +346,12 @@ func (c *rpcConn) canDial(name string) bool {
 	return false
 }
 
-// p2pEndpoint returns the endpoint a consumer should use to reach this exporting
-// client peer-to-peer, which is its WebRTC signaling id rather than any address.
-//
 // The exporting client answers offers on its tower signaling channel, so its agent id
-// is the whole address -- exactly what the WebRTC transport advertises for itself.
+// is the whole address.
 func (c *rpcConn) p2pEndpoint() protocol.Endpoint {
 	return protocol.Endpoint{Transport: transport.NameWebRTC, Address: c.id}
 }
 
-// resolve delivers a reply to a waiting caller, returning true if delivered.
 func (c *rpcConn) resolve(env protocol.Envelope) bool {
 	c.mu.Lock()
 	ch, ok := c.waiters[env.ID]

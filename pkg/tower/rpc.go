@@ -18,12 +18,10 @@ import (
 	"github.com/gofiber/fiber/v3"
 )
 
-// handleRPC returns a fiber handler that upgrades the request to a websocket
-// and runs the per-agent RPC loop for the given role.
 func (s *Server) handleRPC(role string) fiber.Handler {
 	return func(c fiber.Ctx) error {
-		// Copy values backed by Fiber's pooled request buffer before the upgrade closure
-		// outlives the handler.
+		// Copy values backed by Fiber's pooled request buffer: the upgrade closure outlives
+		// the handler.
 		agentID := strings.Clone(c.Params("id"))
 		ticketSecret := strings.Clone(c.Query("ticket"))
 
@@ -42,15 +40,12 @@ func (s *Server) handleRPC(role string) fiber.Handler {
 				}
 				return fiber.ErrUnauthorized
 			}
-			// A server connection is ADMIN only. Whoever holds a server's RPC session
-			// is that server: exporters of every owner attach to it and serve their
-			// tunnels through it, so letting a non-admin in -- even one whose scope
-			// owns the server -- would let it impersonate the relay.
+			// Whoever holds a server's RPC session is that server, and exporters of every owner
+			// attach to it, so only an admin may connect as one.
 			if role == "server" && !principal.Admin {
 				return fiber.ErrForbidden
 			}
-			// Authorize: the agent id must be owned by the caller. Admin principals
-			// have global reach and are exempt. Fail closed on store errors.
+			// A non-admin must own the agent id. Store errors deny.
 			if !principal.Admin {
 				owned, err := s.agentOwnedBy(c.Context(), role, agentID, principal.OwnerID)
 				if err != nil || !owned {
@@ -61,13 +56,12 @@ func (s *Server) handleRPC(role string) fiber.Handler {
 		}
 
 		if role == "server" {
-			// Only an admin reaches here, and tickets are never issued to servers;
-			// both are re-checked so a future ticket or bypass cannot widen this.
+			// Tickets are never issued to servers. Re-checked here so a later ticket path cannot
+			// widen this.
 			if !identity.admin {
 				return fiber.ErrForbidden
 			}
-			// The server must be registered: an admin connecting under an id the tower
-			// never issued would be a server nobody can see or remove.
+			// An unregistered id would be a server nobody can see or remove.
 			var count int64
 			if err := s.db.WithContext(c.Context()).Model(&model.Server{}).Where("id = ?", agentID).Count(&count).Error; err != nil || count == 0 {
 				return fiber.ErrNotFound
@@ -82,7 +76,6 @@ func (s *Server) handleRPC(role string) fiber.Handler {
 	}
 }
 
-// agentOwnedBy verifies the client/server id exists and is owned by ownerID.
 func (s *Server) agentOwnedBy(ctx context.Context, role, id, ownerID string) (bool, error) {
 	var kind ownership.Kind
 	switch role {
@@ -96,8 +89,7 @@ func (s *Server) agentOwnedBy(ctx context.Context, role, id, ownerID string) (bo
 	return s.own.IsOwnedBy(ctx, ownerID, kind, id)
 }
 
-// clientLeaseActive reports whether a client identity may use RPC now. Ordinary
-// clients have no deadline; zero-duration ephemeral clients deliberately have none.
+// An ephemeral client with a zero-duration lease has no expiry and stays active.
 func (s *Server) clientLeaseActive(ctx context.Context, clientID string, now time.Time) bool {
 	var client model.Client
 	if err := s.db.WithContext(ctx).Select("id", "ephemeral", "expires_at").
@@ -107,9 +99,8 @@ func (s *Server) clientLeaseActive(ctx context.Context, clientID string, now tim
 	return !client.Ephemeral || client.ExpiresAt == nil || client.ExpiresAt.After(now)
 }
 
-// serveRPC runs the read loop for a connected agent until the socket closes. The
-// ctx it derives is scoped to the socket's lifetime, so a disconnect cancels any
-// in-flight ownership lookups made while handling that agent's messages.
+// serveRPC's context lives as long as the socket, so a disconnect cancels in-flight
+// ownership lookups.
 func (s *Server) serveRPC(role, id string, identity rpcIdentity, nc *transport.RPCConn) {
 	conn := &rpcConn{
 		id:      id,
@@ -120,8 +111,8 @@ func (s *Server) serveRPC(role, id string, identity rpcIdentity, nc *transport.R
 		nc:      nc,
 		waiters: make(map[string]chan protocol.Envelope),
 	}
-	// Recorded so disconnect can end this socket from another goroutine. Closing a
-	// hijacked connection does not, on its own; see rpcConn.disconnect.
+	// Closing a hijacked connection does not end the read on its own; see
+	// rpcConn.disconnect.
 	if d, ok := nc.ReadDeadliner(); ok {
 		conn.deadline = d
 	}
@@ -183,7 +174,6 @@ func (s *Server) spawnRequest(workers rpcWorkers, conn *rpcConn, env protocol.En
 	}
 }
 
-// dispatch routes an inbound RPC envelope.
 func (s *Server) dispatch(ctx context.Context, conn *rpcConn, env protocol.Envelope, workers rpcWorkers) {
 	// Replies to tower-initiated requests are delivered to waiters first.
 	if conn.resolve(env) {
@@ -200,16 +190,13 @@ func (s *Server) dispatch(ctx context.Context, conn *rpcConn, env protocol.Envel
 			conn.disconnect()
 			return
 		}
-		// Service discovery: record where this agent can be reached (servers
-		// only -- a client has no address) and what it can dial. The tower keeps both
-		// and never interprets an endpoint address.
+		// Only a server has an address. The tower stores endpoints and never interprets them.
 		conn.setEndpoints(h.Endpoints)
 		conn.transports = h.Transports
 		conn.peerToPeer = h.PeerToPeer
 		s.hub.add(conn)
 		if s.cluster != nil {
-			// From here on every change to what the agent advertises reaches the
-			// other towers.
+			// Later changes to what the agent advertises reach the other towers.
 			conn.changed = s.cluster.announce
 			s.cluster.announce(conn)
 		}
@@ -220,11 +207,8 @@ func (s *Server) dispatch(ctx context.Context, conn *rpcConn, env protocol.Envel
 	case protocol.MsgRenew:
 		s.handleRenew(ctx, conn, env)
 	case protocol.MsgBrokerRequest:
-		// Brokering waits for the peer's offer acknowledgement, so it must not run on
-		// the read loop: a server consuming a tunnel it also exports would be waiting
-		// for an ack that only this same loop could deliver, deadlocking itself until
-		// the timeout. Handling it concurrently also keeps one slow peer from stalling
-		// every other request on this socket.
+		// Brokering waits for the peer's offer ack. A server consuming a tunnel it also
+		// exports gets that ack on this read loop, so the request runs off it.
 		s.spawnRequest(workers, conn, env, func() { s.handleBrokerRequest(ctx, conn, env) })
 	case protocol.MsgAnnounce:
 		if s.rejectEphemeralMutation(ctx, conn, env, "ephemeral clients cannot announce endpoints") {
@@ -243,15 +227,14 @@ func (s *Server) dispatch(ctx context.Context, conn *rpcConn, env protocol.Envel
 		if s.rejectEphemeralMutation(ctx, conn, env, "ephemeral clients cannot attach to servers") {
 			return
 		}
-		// Authorizing an attach means waiting for the server to acknowledge, so it must
-		// not run on the read loop -- same reasoning as MsgBrokerRequest.
+		// Waits for the server's ack, so it runs off the read loop like MsgBrokerRequest.
 		s.spawnRequest(workers, conn, env, func() { s.handleAttachRequest(ctx, conn, env) })
 	case protocol.MsgAttach:
 		if s.rejectEphemeralMutation(ctx, conn, env, "ephemeral clients cannot attach to servers") {
 			return
 		}
-		// An exporting client reporting which server it holds an open outbound session
-		// to. That pairing is the only way to reach it, since it has no address.
+		// An exporting client has no address; the server it holds a session to is the only
+		// way to reach it.
 		var a protocol.AttachPayload
 		if err := json.Unmarshal(env.Payload, &a); err != nil {
 			return
@@ -275,15 +258,9 @@ func (s *Server) dispatch(ctx context.Context, conn *rpcConn, env protocol.Envel
 	}
 }
 
-// handleDrainRequest takes a shutting-down server out of selection and tells every
-// client attached to it to move.
-//
-// The server is NOT cut off: its endpoints stay, so a consumer brokered to an exporter
-// that has not re-attached yet still reaches it through this server, and streams
-// already flowing keep flowing. Clients re-attach elsewhere before letting go of it
-// (make-before-break), and the server itself decides when its remaining streams are
-// done. Clearing the endpoints instead would fail every broker in the gap between the
-// eviction and the re-attachment.
+// handleDrainRequest takes a shutting-down server out of selection and tells its
+// clients to move. Its endpoints stay, so consumers still reach exporters that have
+// not re-attached yet and open streams keep flowing.
 func (s *Server) handleDrainRequest(server *rpcConn, env protocol.Envelope) {
 	server.setDraining()
 	evicted := s.evictClientsAttachedTo(server.id)
@@ -293,8 +270,7 @@ func (s *Server) handleDrainRequest(server *rpcConn, env protocol.Envelope) {
 
 func (s *Server) recordAttachment(client *rpcConn, serverID string) {
 	client.setAttachedTo(serverID)
-	// A client that attaches to a server just as it is taken out of service -- the
-	// attachment raced the eviction -- is told to move straight away.
+	// The attachment may have raced the eviction, so the client is told to move at once.
 	if srv, ok := s.hub.server(serverID); ok && (srv.inMaintenance() || srv.isDraining()) {
 		payload, _ := json.Marshal(protocol.ServerEvictPayload{ServerID: serverID})
 		_ = client.send(protocol.Envelope{Type: protocol.MsgServerEvict, Payload: payload})
@@ -307,8 +283,8 @@ func (s *Server) serverInMaintenance(ctx context.Context, serverID string) bool 
 	return err == nil && srv.Maintenance
 }
 
-// handleRenew extends a live ephemeral client's lease. The row predicate is the
-// authorization: ordinary, missing and already-expired identities cannot be renewed.
+// The row predicate is the authorization: ordinary, missing and expired identities
+// cannot be renewed.
 func (s *Server) handleRenew(ctx context.Context, conn *rpcConn, env protocol.Envelope) {
 	if conn.role != protocol.RoleClient {
 		s.sendError(conn, env.ID, "only an ephemeral client may renew a lease")
@@ -341,9 +317,8 @@ func (s *Server) handleRenew(ctx context.Context, conn *rpcConn, env protocol.En
 	_ = conn.send(protocol.Envelope{Type: protocol.MsgRenewed, ID: env.ID, Payload: payload})
 }
 
-// rejectEphemeralMutation enforces consume-only behavior on exporter-side RPC
-// mutations. Correlated requests receive a useful rejection; one-way messages are
-// simply ignored so they cannot change tower state.
+// rejectEphemeralMutation keeps ephemeral clients consume-only. One-way messages
+// carry no id to reply to and are dropped.
 func (s *Server) rejectEphemeralMutation(ctx context.Context, conn *rpcConn, env protocol.Envelope, message string) bool {
 	if conn.role != protocol.RoleClient {
 		return false
@@ -365,12 +340,8 @@ func (s *Server) rejectEphemeralMutation(ctx context.Context, conn *rpcConn, env
 	return true
 }
 
-// relaySignal forwards a transport's setup message to the agent it names.
-//
-// The tower only forwards here, it is not a participant: it authenticates the sender, rewrites
-// From so the recipient learns who it is really talking to, and passes Data through
-// without reading it. That is what lets a transport define its own handshake (WebRTC's
-// SDP and ICE) without the tower knowing anything about it.
+// relaySignal forwards a transport's setup message to the agent it names. Data passes
+// through unread, so a transport defines its own handshake.
 func (s *Server) relaySignal(from *rpcConn, env protocol.Envelope) {
 	var sig protocol.SignalPayload
 	if err := json.Unmarshal(env.Payload, &sig); err != nil {
@@ -387,8 +358,8 @@ func (s *Server) relaySignal(from *rpcConn, env protocol.Envelope) {
 		return
 	}
 
-	// From is set by the TOWER, never trusted from the sender: it is the recipient's
-	// only assurance about who is on the other end of the handshake.
+	// From is set here, never taken from the sender: it is the recipient's only
+	// assurance of who is on the other end.
 	sig.From = from.id
 	sig.FromRole = from.role
 	sig.To = ""
@@ -399,16 +370,9 @@ func (s *Server) relaySignal(from *rpcConn, env protocol.Envelope) {
 	_ = peer.send(protocol.Envelope{Type: protocol.MsgSignal, ID: env.ID, Payload: payload})
 }
 
-// handleBrokerRequest brokers a tunnel session for a consumer (client or server).
-//
-// The tower validates reach, instructs the SERVING side to expect the session, and
-// returns an endpoint plus a one-time ticket to the consumer. It never hands over an
-// exporting client's address, because a client has none: it does not listen. What an
-// exporting client has is a session it dialed to a server and is holding open, and
-// that server is what a consumer is pointed at.
-//
-// Reach rules: an agent reaches tunnels its owner OWNS; an ADMIN credential reaches
-// all tunnels across every owner. The tower carries no bytes in either mode.
+// handleBrokerRequest brokers a tunnel session for a consumer. An agent reaches
+// tunnels its owner owns; an admin credential reaches all of them. The consumer is
+// never given an exporting client's address, because a client does not listen.
 func (s *Server) handleBrokerRequest(ctx context.Context, req *rpcConn, env protocol.Envelope) {
 	var body protocol.BrokerRequestPayload
 	if err := json.Unmarshal(env.Payload, &body); err != nil {
@@ -416,37 +380,27 @@ func (s *Server) handleBrokerRequest(ctx context.Context, req *rpcConn, env prot
 		return
 	}
 
-	// Resolve the tunnel and its exporting client.
 	var tunnel model.Tunnel
 	if err := s.db.Where("id = ?", body.TunnelID).First(&tunnel).Error; err != nil {
 		s.sendError(req, env.ID, "tunnel not found")
 		return
 	}
 
-	// Authorize reach based on the requesting role.
 	if !s.canReachTunnel(ctx, req, tunnel.ID) {
 		s.sendError(req, env.ID, "not authorized for tunnel")
 		return
 	}
 
-	// A peer-to-peer tunnel is an OPTIMIZATION over the relayed path, so it is tried
-	// first and falls back rather than failing. Both ends must be able to speak
-	// WebRTC and the exporter must be connected to answer; when any of that does not
-	// hold, the relayed path still carries the tunnel.
-	//
-	// ForceRelay is a consumer that already tried and watched ICE fail. The tower is
-	// out of the byte path by then and cannot observe it, so it takes the consumer's
-	// word and skips straight to the server.
+	// Peer-to-peer is an optimization over relayed, so it is tried first and falls back.
+	// ForceRelay comes from a consumer whose ICE failed; the tower cannot observe that
+	// and takes its word.
 	if tunnel.Mode == protocol.ModeDirect && !body.ForceRelay &&
 		s.brokerPeerToPeer(ctx, req, env, tunnel) {
 		return
 	}
-	// With the relayed path administratively disabled there is nothing behind the
-	// direct one, so the session ends here rather than falling back.
-	//
-	// A relayed TUNNEL is refused outright and never promoted to peer-to-peer: that
-	// mode is chosen so neither end learns the other's address, and negotiating ICE
-	// between them would disclose it. See config.TowerConfig.DisableRelay.
+	// With relay disabled there is no fallback. A relayed tunnel is never promoted to
+	// peer-to-peer: ICE would disclose each end's address to the other. See
+	// config.TowerConfig.DisableRelay.
 	if s.cfg.DisableRelay {
 		s.sendError(req, env.ID, relayDisabledReason(tunnel.Mode))
 		return
@@ -454,9 +408,7 @@ func (s *Server) handleBrokerRequest(ctx context.Context, req *rpcConn, env prot
 	s.brokerRelayed(ctx, req, env, tunnel)
 }
 
-// relayDisabledReason explains a refusal under the relay kill switch, in the terms of
-// the mode that was asked for: a relayed tunnel has no path at all, while a direct one
-// merely lost the fallback it would otherwise have taken.
+// A relayed tunnel has no path at all; a direct one only lost its fallback.
 func relayDisabledReason(mode protocol.TunnelMode) string {
 	if mode == protocol.ModeDirect {
 		return "peer-to-peer could not be negotiated and the relayed path is " +
@@ -467,18 +419,9 @@ func relayDisabledReason(mode protocol.TunnelMode) string {
 		"address to the other"
 }
 
-// handleAttachRequest authorizes an exporting client to attach to a server.
-//
-// The tower is the only party with an authenticated channel to both ends, so it is what
-// vouches for the client's identity: it mints a one-time token, pushes the
-// token->client_id pairing to the server, and returns the token to the client. The server
-// then takes the attaching client's id from the TOWER's message rather than the
-// client's, which is what stops anything that can reach the server's public address from
-// claiming to be an exporter and collecting its consumers.
-//
-// This is the CLIENT attach path: it registers an exporter's held session on a server.
-// Server-to-server sessions, which carry a consumer on one server to a tunnel exported
-// through another, are a separate mechanism and are not authorized here.
+// handleAttachRequest authorizes an exporting client to attach to a server. The
+// server takes the client's id from the tower's offer, matched by a one-time token,
+// so nothing that reaches its public address can pose as an exporter.
 func (s *Server) handleAttachRequest(ctx context.Context, req *rpcConn, env protocol.Envelope) {
 	if req.role != protocol.RoleClient {
 		s.sendError(req, env.ID, "only a client may attach to a server")
@@ -500,9 +443,7 @@ func (s *Server) handleAttachRequest(ctx context.Context, req *rpcConn, env prot
 		ClientID: req.id,
 		Token:    token,
 	})
-	// Wait for the server to record the token before releasing the client, so the client
-	// cannot arrive with a token the server has not stored yet -- the same ordering the
-	// broker offer uses, and for the same reason.
+	// The server must record the token before the client is released to use it.
 	if err := srv.sendOfferAndWait(ctx, token, offerPayload, protocol.MsgAttachOffer); err != nil {
 		s.sendError(req, env.ID, "failed to reach server")
 		return
@@ -515,26 +456,16 @@ func (s *Server) handleAttachRequest(ctx context.Context, req *rpcConn, env prot
 	_ = req.send(protocol.Envelope{Type: protocol.MsgAttachResponse, ID: env.ID, Payload: respPayload})
 }
 
-// brokerPeerToPeer attempts the direct path: consumer and exporting client both dial
-// out to the tower's signaling channel, ICE negotiates a path between them, and no
-// server sits in the byte path.
-//
-// It reports whether the session was brokered. False means "not available right now"
-// rather than "failed", and the caller falls back to relayed -- a tunnel that connects
-// beats one that would have been faster.
+// brokerPeerToPeer tries the direct path and reports whether the session was
+// brokered. False means unavailable right now, and the caller falls back to relayed.
 func (s *Server) brokerPeerToPeer(ctx context.Context, req *rpcConn, env protocol.Envelope, tunnel model.Tunnel) bool {
 	clientConn, ok := s.hub.client(tunnel.ClientID)
 	if !ok {
 		return false
 	}
-	// The exporter must actually be ANSWERING peer-to-peer offers, and the consumer must
-	// be able to dial WebRTC. WebRTC is the only transport that reaches a peer without
-	// either side listening, so it is the only peer-to-peer path there is.
-	//
-	// Checking the exporter's capability here rather than brokering optimistically is
-	// what keeps the fallback cheap: otherwise the consumer would dial, wait out the
-	// full ICE timeout against a peer that was never going to answer, and only then ask
-	// for the server.
+	// Checked up front so the consumer does not wait out a full ICE timeout against an
+	// exporter that would never answer. WebRTC is the only transport that needs neither
+	// side to listen.
 	if !clientConn.peerToPeer || !req.canDial(transport.NameWebRTC) {
 		return false
 	}
@@ -542,8 +473,8 @@ func (s *Server) brokerPeerToPeer(ctx context.Context, req *rpcConn, env protoco
 	sessionID := id.NewSessionID()
 	ticket := id.NewTicket()
 
-	// The exporting client's "address" is its own agent id: the consumer reaches it by
-	// signaling through the tower, not by connecting to anything.
+	// The exporter's endpoint is its agent id: the consumer reaches it by signaling
+	// through the tower.
 	endpoint := clientConn.p2pEndpoint()
 
 	offer := protocol.BrokerOfferPayload{
@@ -556,11 +487,9 @@ func (s *Server) brokerPeerToPeer(ctx context.Context, req *rpcConn, env protoco
 		TrustOrigin: req.admin,
 	}
 	offerPayload, _ := json.Marshal(offer)
-	// Wait for the exporting client to record the ticket before releasing the
-	// consumer, so the consumer cannot arrive before the offer is answerable.
+	// The exporter must record the ticket before the consumer is released.
 	if err := clientConn.sendOfferAndWait(ctx, sessionID, offerPayload, protocol.MsgBrokerOffer); err != nil {
-		// The exporter is wedged or gone. Relayed does not depend on it answering
-		// signaling, so it may well still work.
+		// Relayed does not need the exporter to answer signaling, so it may still work.
 		return false
 	}
 
@@ -575,26 +504,15 @@ func (s *Server) brokerPeerToPeer(ctx context.Context, req *rpcConn, env protoco
 	return req.send(protocol.Envelope{Type: protocol.MsgBrokerResponse, ID: env.ID, Payload: respPayload}) == nil
 }
 
-// brokerRelayed brokers the always-available path: the bytes go through the server
-// the exporting client is holding a session to.
-//
-// The server is chosen by the exporter's ATTACHMENT, not freely: only the server holding
-// that client's session can open a stream back down to it. The tower tells the server
-// to expect the consumer (so it can validate the ticket and match it to the held
-// session) and returns the server's listener address to the consumer. Bytes flow
-// consumer->server->exporting-client, and the tower carries none of them.
+// brokerRelayed sends the bytes through a server. Only the server holding the
+// exporting client's session can open a stream down to it, so the attachment decides
+// the path.
 func (s *Server) brokerRelayed(ctx context.Context, req *rpcConn, env protocol.Envelope, tunnel model.Tunnel) {
 	entry, exporterSrv, reason, ok := s.hub.entryServerFor(req, tunnel.ClientID)
 	if !ok {
-		// The consumer is told there is no path, and WHY. The causes are different
-		// problems with different fixes -- the exporting client is offline, it attached
-		// to nothing, its server went away, or no transport is shared -- and an operator
-		// left to guess between them has to check all four.
-		//
-		// This discloses something about another owner's agents, which the listing
-		// endpoints deliberately do not. It is the right trade here: the caller already
-		// knows this tunnel exists and may reach it, so the only new information is why
-		// the deployment cannot serve it right now, which is what they need to act on.
+		// The reason is included because each cause has a different fix. It reveals a little
+		// about another owner's agents, but only to a caller already allowed to reach this
+		// tunnel.
 		s.sendError(req, env.ID, "no server available for the exporting client: "+reason)
 		return
 	}
@@ -621,11 +539,8 @@ func (s *Server) brokerRelayed(ctx context.Context, req *rpcConn, env protocol.E
 		TrustOrigin: req.admin,
 	}
 
-	// The consumer's entry server is not the one holding the exporter's session, so a
-	// mesh hop is needed. Authorize it BEFORE offering the session to the entry server:
-	// the entry server may dial the moment it is told to, and the receiving server has
-	// to be able to validate that forward when it arrives. Same ordering, and the same
-	// reason, as holding the consumer until the entry server has the ticket.
+	// A mesh hop is authorized before the entry server gets the offer: it may dial at
+	// once, and the receiving server must be able to validate the forward.
 	if entry.id != exporterSrv.id {
 		fwd, err := s.authorizeForward(ctx, entry, exporterSrv, tunnel)
 		if err != nil {
@@ -661,30 +576,17 @@ func (s *Server) brokerRelayed(ctx context.Context, req *rpcConn, env protocol.E
 	_ = req.send(protocol.Envelope{Type: protocol.MsgBrokerResponse, ID: env.ID, Payload: respPayload})
 }
 
-// authorizeForward sets up the server-to-server hop of a meshed session: it mints a
-// one-time token, pushes the pairing to the server that HOLDS the exporter's session,
-// and returns what the forwarding server needs to perform the hop.
-//
-// The tower is what vouches for identity here, exactly as it does for a client attach.
-// A server's address is public -- it is the one component with a routable one -- so if
-// the receiving server took the forwarder's identity from the wire, anything that could
-// reach it could claim to be a peer server and open streams to any exporter attached to
-// it. Instead the receiving server matches on the token and takes both the peer's id and
-// the exporting client it may reach from THIS message.
-//
-// The token is scoped to one tunnel and one exporting client, so a server legitimately
-// authorized to forward one session cannot use the same credential to reach a different
-// exporter on the same peer.
+// authorizeForward sets up the server-to-server hop of a meshed session. A server's
+// address is public, so the receiving server takes the peer's id and the exporter it
+// may reach from the tower's offer, matched by token. The token is scoped to one
+// tunnel and one exporting client.
 func (s *Server) authorizeForward(ctx context.Context, from, to *rpcConn, tunnel model.Tunnel) (*protocol.ForwardInstruction, error) {
-	// Refuse a hop to the same server. It cannot arise from entryServerFor, which only
-	// returns a distinct peer, so this guards a future caller rather than this one: a
-	// self-hop is the shortest possible cycle.
+	// entryServerFor only returns a distinct peer; this guards other callers against a
+	// self-hop cycle.
 	if from.id == to.id {
 		return nil, fmt.Errorf("no server available for the exporting client")
 	}
-	// Pick a transport the FORWARDING server can dial on the receiving one. The tower
-	// chooses it for the same reason it chooses the consumer's: it is the only party
-	// that knows both sides' capabilities, and neither server discovers the other.
+	// The tower picks the transport: only it knows both servers' capabilities.
 	endpoint, ok := to.pickEndpoint(from)
 	if !ok {
 		return nil, fmt.Errorf("no tunnel transport supported by both servers")
@@ -697,8 +599,7 @@ func (s *Server) authorizeForward(ctx context.Context, from, to *rpcConn, tunnel
 		ClientID:     tunnel.ClientID,
 		Token:        token,
 	})
-	// Wait for the receiving server to record the token before the forwarding server is
-	// released, so the forward cannot arrive at a peer that has not stored it yet.
+	// The receiving server must record the token before the forwarding server is released.
 	if err := to.sendOfferAndWait(ctx, token, offerPayload, protocol.MsgForwardOffer); err != nil {
 		return nil, fmt.Errorf("failed to reach the server holding the exporting client")
 	}
@@ -710,10 +611,8 @@ func (s *Server) authorizeForward(ctx context.Context, from, to *rpcConn, tunnel
 	}, nil
 }
 
-// canReachTunnel applies the reach rules for a broker request. Global reach comes
-// from the ADMIN credential that opened the socket, not from the role; otherwise an
-// agent reaches only tunnels its owner owns. An ownership backend error denies the
-// request (fail closed).
+// Global reach comes from the admin credential that opened the socket, not from the
+// role. Ownership backend errors deny.
 func (s *Server) canReachTunnel(ctx context.Context, req *rpcConn, tunnelID string) bool {
 	if req.admin {
 		return true

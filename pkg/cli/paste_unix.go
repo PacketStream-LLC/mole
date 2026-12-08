@@ -13,11 +13,9 @@ import (
 )
 
 // pasteLine reads one line from the terminal, or returns once ctx ends. It polls
-// rather than blocking in read so that nothing is left reading stdin after the
-// browser redirect wins: the project picker that follows needs those keys.
-//
-// A terminal in canonical mode reports readable only once a whole line is typed,
-// so the read below never splits one.
+// instead of blocking in read so nothing is left reading stdin when the browser
+// redirect wins: the project picker needs those keys. A terminal in canonical mode
+// reports readable only once a whole line is typed, so the read never splits one.
 func pasteLine(ctx context.Context) (string, error) { return pasteLineFrom(ctx, int(os.Stdin.Fd())) }
 
 func pasteLineFrom(ctx context.Context, fd int) (string, error) {
@@ -49,8 +47,7 @@ func pasteLineFrom(ctx context.Context, fd int) (string, error) {
 	}
 }
 
-// pasteReader is pasteLine when stdin is a terminal, and nil (no pasting) when it is
-// not: a script's stdin is not the user's.
+// pasteReader is nil when stdin is not a terminal: a script's stdin is not the user's.
 func pasteReader() func(context.Context) (string, error) {
 	if !term.IsTerminal(int(os.Stdin.Fd())) {
 		return nil

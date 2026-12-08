@@ -14,11 +14,8 @@ import { Alert, AlertDescription, AlertTitle } from "@/components/reui/alert";
 import { relativeTime } from "@/lib/time";
 
 /**
- * ClientsPage lists the edge machines that export tunnels.
- *
- * The connection state is the load-bearing column: an offline client takes every
- * tunnel it exports down with it, so the row says how many that is rather than
- * leaving the operator to count them on another page.
+ * ClientsPage lists the edge machines that export tunnels. An offline client takes its
+ * tunnels down with it, so each row says how many that is.
  */
 export function ClientsPage() {
   const [query, setQuery] = useState("");
@@ -28,8 +25,7 @@ export function ClientsPage() {
   const info = useTowerInfo();
   const del = useDeleteClient();
 
-  // The owner column is only meaningful for a caller who can see across owners; the
-  // API omits it otherwise, so showing it would render an empty column.
+  // The API omits the owner unless the caller can see across owners.
   const showOwner = info.data?.admin === true;
 
   const all = clients.data?.clients ?? [];
@@ -42,8 +38,7 @@ export function ClientsPage() {
       header: "Client",
       render: (c) => (
         <div className="flex flex-col gap-0.5">
-          {/* The name is the link: it is the widest target in the row and the thing an
-              operator is already reading, so it does not need a separate affordance. */}
+          {/* The name is the link: it is the widest target in the row. */}
           <Link
             to={`/clients/${c.id}`}
             className="font-medium underline-offset-4 hover:underline focus-visible:ring-ring/50 focus-visible:ring-[3px] focus-visible:outline-none rounded-sm"
@@ -51,8 +46,8 @@ export function ClientsPage() {
             {c.name?.trim() || "unnamed"}
           </Link>
           <span className="text-muted-foreground font-mono text-xs">{c.id}</span>
-          {/* The tunnel consequence folds under the name on a phone. It states a
-              state, not context, so it is folded rather than dropped. */}
+          {/* The tunnel consequence is state, not context, so on a phone it folds under
+              the name instead of being dropped. */}
           <span className="text-muted-foreground mt-0.5 text-sm md:hidden">
             {tunnelConsequence(c)}
           </span>
@@ -75,8 +70,6 @@ export function ClientsPage() {
       header: "Tunnels",
       optional: true,
       nowrap: true,
-      // An offline client's tunnels are all unreachable, so the count is stated as
-      // consequence rather than as a bare number.
       render: (c) =>
         c.tunnel_count === 0 ? (
           <span className="text-muted-foreground">none</span>

@@ -31,18 +31,9 @@ import { RenameClientDialog } from "./RenameClientDialog";
 import { TunnelDialog } from "./TunnelDialog";
 
 /**
- * ClientDetailPage answers "what does this one machine carry, and what breaks if it
- * stays down".
- *
- * The list page can only say a client is offline and how many tunnels that costs. The
- * number is the question, not the answer: an operator who reads "3 unreachable" then
- * has to filter the tunnels page by a UUID to learn WHICH three. This page is that
- * filter, already applied.
- *
- * There is no GET /v1/clients/{id} on the tower, so this reads the list and selects.
- * That is not a workaround to replace later: the tunnels and servers lists are needed
- * anyway to derive reachability for the rows below, so a single-client endpoint would
- * save no round trips.
+ * ClientDetailPage shows what one client carries and what is unreachable while it is
+ * down. The tower has no GET /v1/clients/{id}, and the lists are needed anyway to derive
+ * reachability, so this reads them and selects.
  */
 export function ClientDetailPage() {
   const { id = "" } = useParams();
@@ -62,9 +53,8 @@ export function ClientDetailPage() {
   const client = clients.data?.clients?.find((c) => c.id === id);
 
   const joined = !clients.isPending && !servers.isPending;
-  // Reachability is derived against the whole mesh, then narrowed to this client. A
-  // relayed tunnel here can be blocked by a server rather than by this machine, and
-  // that distinction is the point: it says "not your fault, look at the servers".
+  // Derived against the whole mesh first: a relayed tunnel here can be blocked by a
+  // server, not by this client.
   const mine = useMemo(
     () =>
       resolveAll(
@@ -89,15 +79,12 @@ export function ClientDetailPage() {
 
   if (clients.isLoading) return <LoadingDetail />;
 
-  // A missing client is not an error: it may have been deleted, reaped after its lease
-  // lapsed, or belong to another owner. Saying which of those cannot be known is more
-  // honest than a 404 that implies it never existed.
+  // Deleted, reaped after its lease lapsed, or owned by someone else: the list cannot
+  // say which.
   if (!client) return <NotFound id={id} />;
 
   const blocked = mine.filter((h) => h.reach !== "reachable").length;
-  // When this machine is the sole cause, every row's Blocking cell would read "—", so
-  // the column is width spent on nothing. It appears only once a row has a cause that
-  // points somewhere else.
+  // The Blocking column appears only when some row's cause lies outside this client.
   const showBlocking = mine.some(elsewhere);
 
   const columns: Column<TunnelHealth>[] = [
@@ -132,9 +119,6 @@ export function ClientDetailPage() {
       nowrap: true,
       render: (h) => <ReachStatus health={h} />,
     },
-    // Only causes that point AWAY from this client earn a column. "Its client is
-    // offline" is already the headline of this page, and repeating it on every row
-    // buries the one row whose problem is actually a server.
     ...(showBlocking
       ? [
           {
@@ -204,8 +188,7 @@ export function ClientDetailPage() {
             }
             confirmLabel="Delete client"
             disabled={delClient.isPending}
-            // Returning to the list is the honest destination: this page would have
-            // nothing left to describe.
+            // Back to the list: this page would have nothing left to describe.
             onConfirm={() =>
               delClient.mutate(client.id, { onSuccess: () => navigate("/clients") })
             }
@@ -243,8 +226,7 @@ export function ClientDetailPage() {
 
       <ClientSummary client={client} blocked={blocked} admin={info.data?.admin === true} />
 
-      {/* The detail route pins creation to this machine, so the dialog states the
-          choice instead of asking a question the route already answered. */}
+      {/* The route already pins creation to this client. */}
       <TunnelDialog
         open={adding}
         clients={[client]}
@@ -272,8 +254,7 @@ export function ClientDetailPage() {
         </div>
 
         {client.ephemeral ? (
-          // Not an empty table: an ephemeral client exports nothing by construction, so
-          // an empty listing would read as "none yet" and invite an operator to add one.
+          // An ephemeral client exports nothing, so an empty table would read as "none yet".
           <Empty className="border">
             <EmptyHeader>
               <EmptyTitle>Ephemeral clients cannot export</EmptyTitle>
@@ -310,11 +291,8 @@ export function ClientDetailPage() {
 }
 
 /**
- * ClientSummary states what this client is and what its current state costs.
- *
- * The connection state leads because it is the only field that changes what an
- * operator does next. Secondary metadata stays in one compact reading line and only
- * appears when it changes a decision on this page.
+ * ClientSummary leads with the connection state, the one field that changes what an
+ * operator does next.
  */
 function ClientSummary({
   client,
@@ -339,8 +317,7 @@ function ClientSummary({
           ) : (
             <Status tone="down">Offline</Status>
           )}
-          {/* Not decoration: an ephemeral client that vanished between refreshes is a
-              closed browser tab, not an outage, and that changes the diagnosis. */}
+          {/* An ephemeral client that vanished is a closed browser tab, not an outage. */}
           {client.ephemeral && <Badge variant="secondary">ephemeral</Badge>}
         </div>
         <p className="text-muted-foreground max-w-3xl text-sm">
@@ -354,8 +331,7 @@ function ClientSummary({
           <dd className="text-foreground min-w-0 font-mono text-xs break-all">{client.id}</dd>
         </div>
 
-        {/* Only meaningful to a caller who can see across owners; the API omits it
-            otherwise, so rendering it unconditionally would print an empty field. */}
+        {/* The API omits owner_id for callers who cannot see across owners. */}
         {admin && client.owner_id && (
           <div className="flex min-w-0 items-baseline gap-1.5">
             <dt>Owner</dt>
@@ -392,24 +368,14 @@ function ClientSummary({
   );
 }
 
-/**
- * elsewhere reports whether a tunnel's blocking cause lies outside this client.
- *
- * On this page the client's own state is the headline, so a per-row copy of it is
- * noise. A server-side or unverifiable cause is different: it is the row saying "this
- * one is not about the machine you are looking at".
- */
+/** elsewhere reports whether a tunnel's blocking cause lies outside this client. */
 function elsewhere(h: TunnelHealth): boolean {
   return h.reason !== null && h.blockedAt !== "client";
 }
 
 /**
- * consequence states the impact of the current state rather than restating it.
- *
- * `blocked` is derived, so it can exceed the count this client is responsible for: a
- * relayed tunnel with no usable server is blocked while this machine is perfectly
- * healthy. Saying "offline, so N unreachable" in that case would blame the wrong hop,
- * so the connected case points at the rows instead of claiming a cause.
+ * consequence states the impact of the client's state. `blocked` can include relayed
+ * tunnels blocked by a server, so the connected case does not blame this client.
  */
 function consequence(client: ClientInfo, blocked: number): string {
   const n = client.tunnel_count;
@@ -475,11 +441,8 @@ function LoadingDetail() {
 }
 
 /**
- * NotFound explains a missing client without guessing why it is missing.
- *
- * Three different causes land here -- deleted, lease reaped, or owned by someone else
- * -- and the console cannot tell them apart from a list that simply does not contain
- * the id. Naming all three is more useful than picking one.
+ * NotFound covers a client that was deleted, reaped, or is owned by someone else; the
+ * list cannot say which.
  */
 function NotFound({ id }: { id: string }) {
   return (

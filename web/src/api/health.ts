@@ -1,23 +1,13 @@
-// Reachability derivation.
-//
-// The tower publishes no health field for a tunnel: TunnelInfo carries only its id,
-// name, mode and client_id. Whether a consumer can actually reach it is a property of
-// the PATH, and the path spans three resources the API returns separately. So the
-// answer has to be derived here, by joining them.
-//
-// This is the join the operator was previously doing by hand -- reading a client_id
-// off a tunnel row, finding that UUID in the clients table, and remembering whether a
-// relayed tunnel also needs a server. Doing it once, in one place, is what lets the
-// UI answer "is it up" and "why can't it reach" instead of printing identifiers.
+// The tower publishes no health field for a tunnel, so reachability is derived here by
+// joining tunnels to their clients and servers.
 import type { ClientInfo, ServerInfo, TunnelInfo } from "./types";
 
 /** A tunnel in relayed mode needs a mesh server to carry its bytes; a direct one does not. */
 export const RELAYED = "relayed";
 
 /**
- * Whether a client may be given this server now: it allows ingress and is connected,
- * out of maintenance and not draining -- what the tower checks before handing a
- * server to a client.
+ * Whether a client may be given this server: it allows ingress, is connected, out of
+ * maintenance and not draining. Mirrors the tower's own check.
  */
 export function takesIngress(s: ServerInfo): boolean {
   return s.connected && s.allow_ingress && !s.maintenance && !s.draining;
@@ -30,37 +20,26 @@ export interface TunnelHealth {
   /** The exporting client, when it is visible to this caller. */
   client: ClientInfo | undefined;
   reach: Reach;
-  /**
-   * Why the path cannot carry traffic, phrased as the blocking condition rather than
-   * a status word. Null when the path is fine. This is the answer to the question an
-   * operator actually opens the console with.
-   */
+  /** Why the path cannot carry traffic, as a sentence. Null when the path is fine. */
   reason: string | null;
   /** Which hop is blocking: what to go look at next. */
   blockedAt: "client" | "server" | null;
 }
 
 /**
- * resolveTunnel decides whether one tunnel's path can carry traffic.
+ * resolveTunnel decides whether one tunnel's path can carry traffic: its client must be
+ * connected and, for a relayed tunnel, some connected server must advertise an endpoint.
  *
- * A tunnel is reachable when its exporting client holds a live control connection,
- * and -- for a relayed tunnel -- some mesh server is also connected and advertising an
- * endpoint a consumer can dial. A server with no endpoints is connected but useless
- * for relaying, which is a genuinely confusing state worth naming separately.
- *
- * `unknown` is distinct from `unreachable` on purpose. A non-admin caller may see a
- * tunnel whose client belongs to another owner and is therefore absent from the
- * clients list; claiming that path is broken would be a guess. Saying so is honest.
+ * `unknown` covers a client this caller cannot see (another owner's), where calling the
+ * path broken would be a guess.
  */
 export function resolveTunnel(
   tunnel: TunnelInfo,
   clientsByID: Map<string, ClientInfo>,
   servers: ServerInfo[],
   /**
-   * Whether the clients list has actually arrived. A map that is merely not loaded
-   * yet looks exactly like one that omits a client for permission reasons, and
-   * guessing between them tells the operator a tunnel is broken for the wrong
-   * reason during the first paint. Absent means "assume loaded".
+   * False while the clients list is still loading, so a client that has not arrived is
+   * not mistaken for one hidden by permissions.
    */
   resolved = true,
 ): TunnelHealth {
@@ -159,10 +138,7 @@ export function displayName(r: { name?: string; id: string }): string {
   return name ? name : shortID(r.id);
 }
 
-/**
- * shortID trims a UUID to its leading block. Full ids stay available on the resource's
- * own row; a summary line that spells out three UUIDs is unreadable at a glance.
- */
+/** shortID trims a UUID to its leading block, so summary lines stay readable. */
 export function shortID(id: string): string {
   const head = id.split("-")[0] ?? id;
   return head.length >= 8 ? head : id;

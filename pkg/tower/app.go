@@ -13,25 +13,18 @@ import (
 	"github.com/valyala/fasthttp"
 )
 
-// fastWSUpgrader upgrades fasthttp requests to websockets for the RPC channel.
 var fastWSUpgrader = websocket.FastHTTPUpgrader{
 	CheckOrigin: func(ctx *fasthttp.RequestCtx) bool { return true },
 }
 
-// buildApp constructs the fiber app, registers the huma REST API and the
-// per-agent RPC websocket endpoints.
 func (s *Server) buildApp() *fiber.App {
 	app := fiber.New(s.fiberConfig())
 	app.Use(logger.New(logger.Config{Next: skipRequestLog}))
 	app.Get("/", handleStatus)
 	app.Get("/health", handleStatus)
 
-	// CORS is opt-in and explicit, and is only needed when the UI is served from a
-	// different origin than the API: the Vite dev server, or a separately hosted
-	// build. A tower with the UI embedded serves both from one origin and needs no
-	// CORS at all. Wildcard origins are rejected on purpose: these endpoints are
-	// credentialed, and "*" cannot be combined with credentials without letting any
-	// site drive the API as the logged-in user.
+	// CORS is needed only when the UI is served from another origin, such as the Vite
+	// dev server. New refuses wildcard origins because these endpoints are credentialed.
 	if len(s.cfg.CORSOrigins) > 0 {
 		app.Use(cors.New(cors.Config{
 			AllowOrigins:     s.cfg.CORSOrigins,
@@ -47,13 +40,11 @@ func (s *Server) buildApp() *fiber.App {
 	// Shared with the OpenAPI dump, so the document cannot omit a group the app serves.
 	registerAllRoutes(s, api)
 
-	// RPC websocket endpoints. These are raw upgrades and intentionally not
-	// part of the OpenAPI document.
+	// Raw upgrades, so not in the OpenAPI document.
 	app.Get("/v1/clients/:id/rpc", s.handleRPC("client"))
 	app.Get("/v1/servers/:id/rpc", s.handleRPC("server"))
 
-	// The admin UI is mounted last so every API route above wins over it. It is a
-	// no-op unless the binary was built with -tags embedui.
+	// Mounted last so every API route wins over the UI.
 	s.mountUI(app)
 
 	return app
@@ -67,16 +58,14 @@ func skipRequestLog(c fiber.Ctx) bool {
 	return c.Path() == "/health"
 }
 
-// fiberConfig is the tower's HTTP server configuration.
 func (s *Server) fiberConfig() fiber.Config {
 	return fiber.Config{
 		ReadTimeout:  15 * time.Second,
 		WriteTimeout: 30 * time.Second,
 		IdleTimeout:  120 * time.Second,
-		// Behind an ingress the request comes from the gateway, and the client is in a
-		// header, believed only from the proxies the operator listed. fiber reads
-		// X-Forwarded-For from the right, past those proxies, as the server's websocket
-		// listener does (transport.forwardedClient).
+		// Behind an ingress the client is in a header, believed only from the listed
+		// proxies. fiber reads X-Forwarded-For from the right, past those proxies, as
+		// transport.forwardedClient does.
 		TrustProxy:         len(s.cfg.TrustedProxies) > 0,
 		TrustProxyConfig:   fiber.TrustProxyConfig{Proxies: s.cfg.TrustedProxies},
 		ProxyHeader:        cmp.Or(s.cfg.ProxyHeader, fiber.HeaderXForwardedFor),

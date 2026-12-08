@@ -9,9 +9,8 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Spinner } from "@/components/ui/spinner";
 
-// CallbackPage completes the PKCE exchange and then leaves the callback URL behind.
-// The authorization code is single-use, so the exchange must run exactly once --
-// hence the ref guard, which matters under StrictMode's double-invoked effects.
+// CallbackPage completes the PKCE exchange. The authorization code is single-use, so a
+// ref guard keeps StrictMode's double-invoked effect from exchanging twice.
 export function CallbackPage() {
   const navigate = useNavigate();
   const { finishOIDCSignIn, oidc, signInWithOIDC, tokenExchangeURL } = useAuth();
@@ -19,9 +18,8 @@ export function CallbackPage() {
   const started = useRef(false);
 
   useEffect(() => {
-    // The OIDC config is fetched from the tower at runtime, so it may not be ready
-    // on the first render. Wait for it: the same issuer that began the flow must
-    // complete it, and the authorization code is single-use.
+    // The OIDC config comes from the tower at runtime, so it may not be ready on the
+    // first render.
     if (!oidc || started.current) return;
     started.current = true;
 

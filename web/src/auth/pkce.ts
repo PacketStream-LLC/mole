@@ -1,12 +1,6 @@
-// OAuth2 Authorization Code + PKCE for a browser app.
-//
-// PKCE with no client secret is the correct flow here for the same reason it is in
-// the Go client: this is a public client, and anything embedded in shipped code is
-// readable by whoever receives it. There is deliberately no client_secret parameter
-// anywhere in this file.
-//
-// Endpoints are discovered from the issuer's /.well-known/openid-configuration
-// rather than hardcoded, so a deployment only has to supply an issuer and client id.
+// OAuth2 Authorization Code + PKCE. This is a public client, so there is no client_secret
+// anywhere in this file. Endpoints are discovered from the issuer's
+// /.well-known/openid-configuration.
 
 const VERIFIER_KEY = "mole.pkce.verifier";
 const STATE_KEY = "mole.pkce.state";
@@ -64,9 +58,8 @@ async function discover(issuer: string): Promise<Discovery> {
   return doc as Discovery;
 }
 
-/** redirectURI is this app's callback, derived from where it is actually served.
- * The admin UI lives under /ui/, so the callback is /ui/auth/callback. This exact
- * URI must be registered on the OAuth2 client at the IdP. */
+/** redirectURI is this app's callback, /ui/auth/callback on the origin it is served
+ * from. This exact URI must be registered on the OAuth2 client at the IdP. */
 export function redirectURI(): string {
   return `${window.location.origin}/ui/auth/callback`;
 }
@@ -97,14 +90,11 @@ export async function beginLogin(cfg: OIDCConfig): Promise<void> {
 }
 
 /**
- * completeLogin exchanges the authorization code for tokens. It verifies the state
- * parameter first: without that check, an attacker could feed us their own code and
- * sign us in as them.
+ * completeLogin exchanges the authorization code for tokens. It verifies state first, so
+ * an attacker cannot feed in their own code and sign the user in as them.
  *
- * When exchangeURL is provided the code is handed to the tower, which completes the
- * exchange server-side. That is the confidential-client path: the client secret
- * lives on the tower, not in this bundle. When it is null the browser exchanges the
- * code directly at the issuer, which is correct for a public (PKCE) client.
+ * With exchangeURL the tower completes the exchange server-side (confidential client,
+ * secret on the tower). With null the browser exchanges at the issuer (public client).
  */
 export async function completeLogin(
   cfg: OIDCConfig,
@@ -155,9 +145,8 @@ export async function completeLogin(
   return (await resp.json()) as TokenResponse;
 }
 
-// exchangeViaTower posts the authorization code to the tower's exchange endpoint. The
-// PKCE verifier is still sent: a confidential client may also enforce PKCE, and a
-// public one relies on it. The client secret, if any, is applied by the tower.
+// The PKCE verifier is still sent: a confidential client may also enforce PKCE. The
+// tower applies the client secret, if any.
 async function exchangeViaTower(
   exchangeURL: string,
   code: string,

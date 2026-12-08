@@ -1,7 +1,5 @@
-// Command echo is a trivial TCP echo server used by the containerized
-// end-to-end test as a deterministic tunnel target. It listens on the address
-// in MOLE_ECHO_LISTEN (default ":7000") and echoes every byte it receives back
-// to the same connection.
+// Command echo is a TCP echo server, the tunnel target of the containerized end-to-end
+// test. It listens on MOLE_ECHO_LISTEN (default ":7000").
 package main
 
 import (

@@ -1,19 +1,6 @@
-// Package webui carries the built admin UI assets that the tower serves.
-//
-// The assets are embedded at COMPILE time, so a tower binary is self-contained:
-// there is no directory to ship next to it and no path to configure.
-//
-// Embedding is gated behind the `embedui` build tag because web/dist is a build
-// artifact and is not committed. An unconditional //go:embed would make a fresh
-// clone fail to compile until someone had run npm, which would break `go build
-// ./...` for anyone who only cares about the Go code. So:
-//
-//	go build ./...                  # no UI, API-only tower (default)
-//	scripts/build-ui                # produce the assets, then:
-//	go build -tags embedui ./...    # UI embedded in the binary
-//
-// The tower serves the UI when it is present and stays API-only when it is not;
-// see Enabled.
+// Package webui carries the built admin UI the tower serves. Embedding is behind
+// the `embedui` build tag because web/dist is a build artifact and is not
+// committed: run scripts/build-ui, then go build -tags embedui.
 package webui
 
 import "io/fs"
@@ -26,14 +13,12 @@ var override fs.FS
 // stage assets into it, so it embeds its own build and calls this from an init.
 func Override(ui fs.FS) { override = ui }
 
-// Enabled reports whether this binary carries an admin UI: one embedded at build
-// time, or one a distribution supplied. The tower uses it to decide whether to mount
-// the UI routes at all.
+// Enabled reports whether this binary carries an admin UI, embedded or supplied by
+// a distribution.
 func Enabled() bool { return override != nil || enabled }
 
-// FS returns the root of the built UI assets, with index.html at the top level.
-// It returns nil when the binary carries no UI, so callers must check Enabled
-// first.
+// FS returns the root of the built UI assets, with index.html at the top level, or
+// nil when the binary carries no UI.
 func FS() fs.FS {
 	if override != nil {
 		return override

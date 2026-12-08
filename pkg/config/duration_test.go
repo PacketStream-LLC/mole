@@ -9,8 +9,7 @@ import (
 	"time"
 )
 
-// A duration in a config file must be written the way an operator writes one
-// everywhere else, so "30m" is the form that has to work.
+// A duration in a config file is written with a unit, like "30m".
 func TestDurationParsesUnitSuffixedJSON(t *testing.T) {
 	for _, tc := range []struct {
 		text string
@@ -33,23 +32,21 @@ func TestDurationParsesUnitSuffixedJSON(t *testing.T) {
 	}
 }
 
-// A bare number must be REFUSED, not interpreted. 1800 means half an hour to the
-// operator who wrote it and 1.8 microseconds to time.Duration, and a config that
-// silently means a millionth of what it says is the bug this type exists to prevent.
+// A bare number is refused: 1800 means half an hour to an operator and 1.8
+// microseconds to time.Duration.
 func TestDurationRejectsBareNumber(t *testing.T) {
 	var d Duration
 	err := json.Unmarshal([]byte("1800"), &d)
 	if err == nil {
 		t.Fatalf("a bare number was accepted as %s; it must be rejected", d)
 	}
-	// The message has to name the fix, since the value looked perfectly reasonable.
+	// The message has to name the fix.
 	if !strings.Contains(err.Error(), "30m") {
 		t.Errorf("error does not show the expected form: %v", err)
 	}
 }
 
-// A typo must fail loudly at load, not fall back to zero: a zero timeout reads as
-// "disabled", so a swallowed error would turn a typo into a silently changed policy.
+// A typo fails at load instead of becoming zero, which reads as "disabled".
 func TestDurationRejectsGarbage(t *testing.T) {
 	var d Duration
 	if err := json.Unmarshal([]byte(`"30 minutes"`), &d); err == nil {
@@ -76,9 +73,7 @@ func TestDurationRoundTrips(t *testing.T) {
 	}
 }
 
-// The environment must accept the same form the file does. Duration's underlying kind
-// is int64, so without explicit handling "30m" would fail to parse as a number and be
-// dropped -- which an operator reads as the variable having no effect at all.
+// The environment accepts the same form the file does.
 func TestEphemeralComesFromEnv(t *testing.T) {
 	t.Setenv("MOLE_TOWER_EPHEMERAL", "45m")
 
@@ -108,9 +103,7 @@ func TestEphemeralComesFromFile(t *testing.T) {
 	}
 }
 
-// The environment must win over a file, as it does for every other setting. A
-// container that sets the variable and also ships a config file is a normal shape, and
-// the layering is what lets one deployment override the image's own default.
+// The environment wins over a file, as for every other setting.
 func TestEphemeralEnvOverridesFile(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "tower.json")
 	if err := os.WriteFile(path, []byte(`{"ephemeral":"10m"}`), 0o600); err != nil {
@@ -127,16 +120,14 @@ func TestEphemeralEnvOverridesFile(t *testing.T) {
 	}
 }
 
-// A tower that is not told otherwise must still reap. The alternative default is
-// unbounded growth: one client row per browser tab that ever loaded the console.
+// A tower that is not told otherwise still reaps ephemeral clients.
 func TestEphemeralDefaultsToThirtyMinutes(t *testing.T) {
 	if got := DefaultTower().Ephemeral.Duration(); got != 30*time.Minute {
 		t.Errorf("default Ephemeral = %s, want 30m", got)
 	}
 }
 
-// Zero must survive a config file, because it is the documented way to turn reaping
-// off. A default applied over it would make the escape hatch unusable.
+// Zero survives a config file, because it is how reaping is turned off.
 func TestEphemeralZeroDisablesReaping(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "tower.json")
 	if err := os.WriteFile(path, []byte(`{"ephemeral":"0s"}`), 0o600); err != nil {

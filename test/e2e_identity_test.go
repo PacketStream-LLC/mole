@@ -10,7 +10,7 @@ import (
 	"github.com/PacketStream-LLC/mole/pkg/molesdk"
 )
 
-// TestIdentityPersistence verifies a client using a StateFile reuses the same
+// TestIdentityPersistence checks that a client using a StateFile reuses the same
 // tower-issued ID across reconnects.
 func TestIdentityPersistence(t *testing.T) {
 	t.Parallel()
@@ -36,8 +36,7 @@ func TestIdentityPersistence(t *testing.T) {
 	}
 }
 
-// TestAuthFailure verifies connecting with an invalid or empty token fails
-// clearly (the REST register call is rejected with a 401-equivalent error).
+// TestAuthFailure checks that connecting with an invalid or empty token fails.
 func TestAuthFailure(t *testing.T) {
 	t.Parallel()
 	const token = "test-token"

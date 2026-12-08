@@ -1,18 +1,13 @@
 #!/usr/bin/env bash
 # scripts/build-ui - build the admin UI and stage it for embedding.
 #
-# Builds web/ with Vite, then copies the output into pkg/tower/webui/dist/, which is
-# the directory //go:embed reads. After running this, build a tower with the UI
-# compiled in:
+# Builds web/ with Vite and copies the output into pkg/tower/webui/dist/, the directory
+# //go:embed reads (it cannot reach outside its own package). Then:
 #
 #   scripts/build-ui
 #   go build -tags embedui ./cmd/mole-server
 #
 # Without -tags embedui the assets are ignored and the tower serves its API only.
-#
-# The staged copy is a build artifact and is gitignored. It exists because //go:embed
-# cannot reach outside its own package directory, so web/dist has to be brought in
-# rather than referenced where it already is.
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -41,19 +36,15 @@ if [ ! -f web/dist/index.html ]; then
 fi
 
 log "stage assets into ${STAGE}"
-# Clear previous output before copying: a leftover file from an earlier build would
-# otherwise stay embedded forever, and stale hashed bundles are hard to notice.
-#
-# PLACEHOLDER.md is preserved because it is committed. It is what lets `-tags embedui`
-# compile in a clone that has never run npm, so deleting it here would break the
-# tagged build for everyone else.
+# Clear previous output first, or a stale hashed bundle from an earlier build stays
+# embedded. PLACEHOLDER.md is committed and kept: it lets `-tags embedui` compile in a
+# clone that has never run npm.
 mkdir -p "${STAGE}"
 find "${STAGE}" -mindepth 1 -not -name PLACEHOLDER.md -delete
 cp -R web/dist/. "${STAGE}/"
 
-# Drop sourcemaps from the embedded copy. They are several times larger than the
-# bundle itself and would be compiled into every tower binary, where nothing can
-# serve a useful debugging experience anyway. web/dist keeps them for local work.
+# Drop sourcemaps from the embedded copy: they are several times larger than the bundle.
+# web/dist keeps them for local work.
 find "${STAGE}" -name '*.map' -delete
 
 log "staged $(find "${STAGE}" -type f | wc -l | tr -d ' ') files"

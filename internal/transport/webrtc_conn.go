@@ -9,37 +9,20 @@ import (
 	"github.com/pion/webrtc/v4"
 )
 
-// maxMessage bounds one SCTP message.
-//
-// 16 KiB is the interoperable limit for WebRTC data channels: browsers and several
-// SCTP stacks refuse or fragment larger messages. Writes are split to stay under it.
+// maxMessage bounds one SCTP message. 16 KiB is the interoperable limit for
+// WebRTC data channels.
 const maxMessage = 16 * 1024
 
-// dataChannelConn adapts a detached WebRTC data channel to net.Conn.
-//
-// It exists so yamux -- and therefore everything above the transport -- runs unchanged
-// over WebRTC. Two mismatches have to be bridged:
-//
-// MESSAGE vs STREAM. SCTP preserves message boundaries: a Read returns exactly one
-// message and fails with io.ErrShortBuffer if the caller's buffer is smaller. yamux is
-// a byte-stream consumer that reads whatever size it likes, so an undersized read
-// would destroy the connection rather than return fewer bytes. Read therefore keeps a
-// leftover buffer and hands out partial messages.
-//
-// SIZE LIMIT. A single write larger than maxMessage may be rejected outright, so
-// writes are chunked. yamux frames are far smaller than this in practice, but a large
-// io.Copy buffer would otherwise hit it.
-//
-// The addressing half of net.Conn has no meaningful answer for SCTP over ICE; see
-// LocalAddr.
+// dataChannelConn adapts a detached WebRTC data channel to net.Conn so yamux
+// runs over it. SCTP is message-based: a Read into a buffer smaller than the
+// message fails, so Read buffers the remainder, and Write chunks to maxMessage.
 type dataChannelConn struct {
 	rw datachannel.ReadWriteCloserDeadliner
 	dc *webrtc.DataChannel
 	pc *webrtc.PeerConnection
 
-	// buf holds the remainder of a message that did not fit the caller's buffer.
-	// Guarded by readMu: net.Conn permits one reader, but the invariant is worth
-	// enforcing rather than assuming.
+	// buf holds the rest of a message that did not fit the caller's buffer.
+	// Guarded by readMu.
 	readMu sync.Mutex
 	buf    []byte
 }
@@ -48,9 +31,7 @@ func newDataChannelConn(rw datachannel.ReadWriteCloserDeadliner, dc *webrtc.Data
 	return &dataChannelConn{rw: rw, dc: dc, pc: pc}
 }
 
-// Read returns bytes from the pending message first, and only reads a new message
-// when the buffer is drained. This is what converts SCTP's message semantics into the
-// stream semantics yamux requires.
+// Read drains the pending message before reading a new one.
 func (c *dataChannelConn) Read(p []byte) (int, error) {
 	if len(p) == 0 {
 		return 0, nil
@@ -59,16 +40,14 @@ func (c *dataChannelConn) Read(p []byte) (int, error) {
 	defer c.readMu.Unlock()
 
 	if len(c.buf) == 0 {
-		// Read a whole message into a buffer that is always large enough, so
-		// io.ErrShortBuffer cannot occur regardless of what the caller asked for.
+		// The buffer fits any message, so io.ErrShortBuffer cannot occur.
 		msg := make([]byte, maxMessage)
 		n, err := c.rw.Read(msg)
 		if n == 0 {
 			return 0, err
 		}
 		c.buf = msg[:n]
-		// A read error alongside data is reported on the next call, once the data has
-		// been delivered.
+		// A read error alongside data is reported on the next call.
 	}
 
 	n := copy(p, c.buf)
@@ -79,7 +58,7 @@ func (c *dataChannelConn) Read(p []byte) (int, error) {
 	return n, nil
 }
 
-// Write splits oversized payloads so no single SCTP message exceeds maxMessage.
+// Write splits payloads so no SCTP message exceeds maxMessage.
 func (c *dataChannelConn) Write(p []byte) (int, error) {
 	written := 0
 	for len(p) > 0 {
@@ -104,13 +83,9 @@ func (c *dataChannelConn) Close() error {
 	return err
 }
 
-// LocalAddr/RemoteAddr report the candidate pair ICE selected: the UDP (or TCP)
-// address on each end that the bytes actually flow between. Through TURN the remote
-// is the relay's.
-//
-// Nothing in mole routes on these -- peers are identified by agent id -- but traffic
-// statistics record them. ICE may move to another pair mid-connection, so each call
-// reports the current one, and the placeholder before a pair is selected.
+// LocalAddr and RemoteAddr report the candidate pair ICE currently has
+// selected, or a placeholder before one is. Through TURN the remote is the
+// relay's. Only traffic statistics use them.
 func (c *dataChannelConn) LocalAddr() net.Addr  { return c.pairAddr(true) }
 func (c *dataChannelConn) RemoteAddr() net.Addr { return c.pairAddr(false) }
 
@@ -141,12 +116,8 @@ func (c *dataChannelConn) pairAddr(local bool) net.Addr {
 	return &net.UDPAddr{IP: ip, Port: int(cand.Port)}
 }
 
-// Deadlines are required by net.Conn and genuinely used: yamux sets them for its
-// keepalives, and pipe() sets one to unblock a stalled copy.
-//
-// pion exposes read and write deadlines separately, so SetDeadline applies both. It
-// reports the read error first but still sets the write deadline, so one failure
-// cannot leave the two halves inconsistent.
+// SetDeadline sets both halves even if the read half fails, so they cannot end
+// up inconsistent. yamux keepalives rely on deadlines.
 func (c *dataChannelConn) SetDeadline(t time.Time) error {
 	rErr := c.rw.SetReadDeadline(t)
 	wErr := c.rw.SetWriteDeadline(t)

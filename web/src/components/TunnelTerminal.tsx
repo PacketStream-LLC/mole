@@ -56,18 +56,13 @@ function disposeTerminalResources(resources: TerminalResources | null): void {
 }
 
 /**
- * TunnelTerminal opens a raw-byte terminal into one tunnel from this browser.
+ * TunnelTerminal opens a raw-byte terminal into one tunnel from this browser. It
+ * registers a temporary consume-only client, brokers a session and pipes bytes both ways
+ * with no PTY protocol.
  *
- * It registers a temporary consume-only client in the browser, brokers a session into
- * the tunnel, and pipes bytes both ways without interpreting a PTY protocol. That is
- * the quickest way to answer "does this tunnel actually carry traffic" from the page
- * that already names the tunnel, instead of a separate tool where it had to be picked
- * again from a list.
- *
- * Nothing connects on render: the session is a real consumer on the tower, so it only
- * starts on an explicit Connect, and it is torn down on Disconnect, on a remote close,
- * and when the page unmounts. It is a default export so the page can lazy-load it and
- * keep xterm out of the main bundle.
+ * The session is a real consumer on the tower, so it starts only on Connect and is torn
+ * down on Disconnect, on a remote close and on unmount. Default export so the page can
+ * lazy-load it and keep xterm out of the main bundle.
  */
 export default function TunnelTerminal({ tunnel }: { tunnel: TunnelInfo }) {
   const [status, setStatus] = useState<ConnectionStatus>("disconnected");
@@ -119,8 +114,8 @@ export default function TunnelTerminal({ tunnel }: { tunnel: TunnelInfo }) {
     };
   }, [releaseResources]);
 
-  // A different tunnel on the same mounted component (navigating between detail
-  // pages) must not keep a session into the previous one.
+  // Navigating between detail pages reuses this component, which must not keep a
+  // session into the previous tunnel.
   useEffect(() => {
     return () => {
       setStatus("disconnected");

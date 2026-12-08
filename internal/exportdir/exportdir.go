@@ -1,20 +1,6 @@
 // Package exportdir maintains a directory of Unix domain sockets, one per tunnel an
-// agent can reach, so a tunnel is available locally as a file path.
-//
-// Both roles that hold a long-lived tower connection use it, for the same reason and
-// with the same code: a listener is only useful for as long as something is holding the
-// connection that serves it, and the daemon is that something. A one-shot command that
-// opened its own listener would take it away again when it exited.
-//
-// Sockets are named after the tunnel ID. An id is allocated by the tower and unique
-// everywhere, so one tunnel is one path and there is nothing to disambiguate. A name
-// would read better in a config file, but a name is only unique within a client, and an
-// agent reaches more than one -- so the same path would mean different tunnels depending
-// on what else happened to be reachable, which is worse than an opaque path that is
-// always right.
-//
-// The roles therefore differ only in the reach they reconcile against: a client sees its
-// owner's tunnels, a server sees all of them.
+// agent can reach. Sockets are named after the tunnel id, because a tunnel name is
+// unique only within one client and an agent can reach several.
 package exportdir
 
 import (
@@ -32,28 +18,15 @@ import (
 )
 
 // DefaultInterval is how often the directory is reconciled against the reachable set.
-//
-// Reconciling on a ticker is what makes a tunnel that appeared elsewhere show up here:
-// most changes to an agent's OWN tunnels arrive as a push, but a tunnel added on a
-// different client of the same owner is nothing this agent is told about.
+// The ticker is needed because a tunnel added on another client of the same owner is
+// not pushed to this agent.
 const DefaultInterval = 15 * time.Second
 
-// Permissions.
-//
-// A socket in this directory is a credential: connecting to it reaches the tunnel,
-// with no further authentication of any kind. So it is owner-only, and the directory
-// containing it is owner-only too.
-//
-// The directory mode is what actually enforces it. net.Listen("unix") creates the
-// socket under the process umask, so there is a moment between bind and chmod when the
-// file itself is more permissive than intended; a 0700 directory means nothing else can
-// traverse to it during that moment. The explicit chmod then makes the file's own mode
-// honest rather than umask-dependent.
-//
-// Sharing access with another service -- an nginx worker, say -- is done by running it
-// as the same user, which is what the deployment in deploy/test already does. A group
-// would need a group to configure, and a world-writable socket handing out tunnel
-// access is not a default worth offering.
+// A socket in this directory reaches its tunnel with no further authentication, so
+// both the directory and the sockets are owner-only. The directory mode is what
+// enforces it: net.Listen creates the socket under the process umask, and the 0700
+// directory covers the moment before the chmod. To share access with another service,
+// run it as the same user.
 const (
 	DirMode    os.FileMode = 0o700
 	SocketMode os.FileMode = 0o600
@@ -65,18 +38,15 @@ type Dir struct {
 	dir    string
 	// Interval overrides DefaultInterval when non-zero.
 	Interval time.Duration
-	// Trigger, when set, reconciles as soon as it receives, in addition to the ticker.
-	//
-	// The ticker is the floor, not the mechanism: an agent that has just been told its
-	// tunnels changed should not wait out an interval to act on it. Nothing depends on
-	// a nudge arriving, so a missed one costs at most one interval of staleness.
+	// Trigger, when set, reconciles as soon as it receives, in addition to the ticker. A
+	// missed nudge costs at most one interval.
 	Trigger <-chan struct{}
 
 	mu       sync.Mutex
 	exported map[string]*entry // tunnel id -> live export
 }
 
-// entry is one live export: the socket it bound and the exporter serving it.
+// entry is one live export.
 type entry struct {
 	exp  *agent.Exporter
 	path string
@@ -91,16 +61,10 @@ func New(client *agent.Agent, dir string) *Dir {
 	}
 }
 
-// socketName is the file name for a tunnel: its id, which is unique everywhere.
 func socketName(tunnelID string) string { return tunnelID + ".sock" }
 
 // Run creates the directory, reconciles it until ctx is cancelled, then removes every
-// socket it created.
-//
-// The cleanup is not a nicety: a socket file left behind is an address that answers
-// nothing, and on the next start it would be indistinguishable from one this agent had
-// legitimately bound. Reconcile clears a stale file before binding for that reason too,
-// since a crash leaves no chance to run this.
+// socket it created, since a leftover socket file is an address that answers nothing.
 func (d *Dir) Run(ctx context.Context) error {
 	if d.dir == "" {
 		return errors.New("exportdir: auto-export is enabled but the export directory is empty")
@@ -108,9 +72,8 @@ func (d *Dir) Run(ctx context.Context) error {
 	if err := os.MkdirAll(d.dir, DirMode); err != nil {
 		return fmt.Errorf("create export dir: %w", err)
 	}
-	// MkdirAll leaves an EXISTING directory's mode alone, and the mode it applies to a
-	// new one is masked by the umask. Neither is good enough for a directory whose mode
-	// is the access control, so it is set explicitly.
+	// MkdirAll leaves an existing directory's mode alone and applies the umask to a new
+	// one, so the mode is set explicitly.
 	if err := os.Chmod(d.dir, DirMode); err != nil {
 		return fmt.Errorf("secure export dir: %w", err)
 	}
@@ -136,12 +99,9 @@ func (d *Dir) Run(ctx context.Context) error {
 	}
 }
 
-// Reconcile ensures there is exactly one socket per reachable tunnel, and none for a
-// tunnel that is no longer reachable.
-//
-// A failure to list is not a reason to tear the directory down. The tower being briefly
-// unreachable says nothing about which tunnels exist, and treating it as "nothing is
-// reachable" would drop every working socket on a blip.
+// Reconcile ensures there is one socket per reachable tunnel and none for a tunnel that
+// is no longer reachable. A failure to list keeps the directory as it is: the tower
+// being briefly unreachable must not drop every working socket.
 func (d *Dir) Reconcile(ctx context.Context) {
 	tunnels, err := d.client.ListTunnels(ctx, "")
 	if err != nil {
@@ -154,8 +114,6 @@ func (d *Dir) Reconcile(ctx context.Context) {
 		want[t.ID] = true
 	}
 
-	// Drop what is no longer reachable before adding, so a socket for a tunnel that
-	// went away is gone rather than left behind as an address answering nothing.
 	d.mu.Lock()
 	for id, e := range d.exported {
 		if !want[id] {
@@ -169,7 +127,6 @@ func (d *Dir) Reconcile(ctx context.Context) {
 	}
 }
 
-// ensure binds the socket for one tunnel, if it is not already bound.
 func (d *Dir) ensure(ctx context.Context, tunnelID, path string) {
 	d.mu.Lock()
 	if _, ok := d.exported[tunnelID]; ok {
@@ -180,9 +137,8 @@ func (d *Dir) ensure(ctx context.Context, tunnelID, path string) {
 
 	ln, err := listenUnix(path)
 	if err != nil {
-		// A socket that cannot be bound is a tunnel that is silently unreachable from
-		// this machine, and the cause is usually permanent: the directory is not
-		// writable, or the path is too long for a Unix socket. Worth saying once.
+		// The cause is usually permanent: the directory is not writable, or the path is too
+		// long for a Unix socket.
 		logs.Errorf("tunnel %s: could not bind %s, so it is not available locally: %v",
 			tunnelID, path, err)
 		return
@@ -191,8 +147,8 @@ func (d *Dir) ensure(ctx context.Context, tunnelID, path string) {
 	exp := d.client.Export(ctx, tunnelID, ln)
 
 	d.mu.Lock()
-	// Another reconcile may have raced us. Prefer the one already recorded and give
-	// this one back, so the map and the filesystem cannot disagree about the owner.
+	// Another reconcile may have raced this one. Keep the recorded entry, so the map and
+	// the filesystem agree about the owner.
 	if existing, ok := d.exported[tunnelID]; ok {
 		d.mu.Unlock()
 		_ = exp.Close()
@@ -248,11 +204,10 @@ func RemoveStaleSocket(path string) error {
 	return os.Remove(path)
 }
 
-// listenUnix binds a socket at path with the intended mode, clearing any stale file
-// left by a previous run.
+// listenUnix binds a socket at path with SocketMode.
 func listenUnix(path string) (net.Listener, error) {
 	// A leftover file makes bind fail with EADDRINUSE whether or not anything is
-	// listening, so a crash would otherwise leave the tunnel permanently unexportable.
+	// listening, so a crash would otherwise leave the tunnel unexportable.
 	if err := RemoveStaleSocket(path); err != nil {
 		return nil, err
 	}
@@ -260,9 +215,8 @@ func listenUnix(path string) (net.Listener, error) {
 	if err != nil {
 		return nil, err
 	}
-	// The mode net.Listen produced is the umask's, which is the deployment's rather
-	// than this decision. Set it, and refuse to serve a socket we could not secure --
-	// the alternative is a reachable tunnel behind a permission nobody chose.
+	// net.Listen applied the umask. A socket that cannot be set to SocketMode is not
+	// served.
 	if err := os.Chmod(path, SocketMode); err != nil {
 		_ = ln.Close()
 		_ = os.Remove(path)

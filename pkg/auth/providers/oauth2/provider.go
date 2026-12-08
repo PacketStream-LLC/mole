@@ -23,13 +23,9 @@ func init() {
 	auth.Register(Name, newProvider)
 }
 
-// provider pairs the OIDC resolver with an ownership store.
-//
-// The store is the local one: mole resource ids exist only in mole's database, so
-// there is nothing an identity provider could be asked about them. The OIDC issuer
-// decides WHO you are and which owner you act as; the local store records WHICH
-// resources belong to that owner. The owner id is opaque either way, so it holds a
-// "sub" for per-user ownership or a tenant id when OwnerClaim says so.
+// provider pairs the OIDC resolver with the local ownership store: mole resource ids
+// exist only in mole's database, so the issuer decides who the caller is and the
+// store records what that owner has.
 type provider struct {
 	resolver  auth.Resolver
 	store     ownership.Store
@@ -103,9 +99,8 @@ func (p *provider) Name() string               { return Name }
 func (p *provider) Resolver() auth.Resolver    { return p.resolver }
 func (p *provider) Ownership() ownership.Store { return p.store }
 
-// Methods tells clients to run their own OAuth2 login against the issuer. The tower
-// never sees the user's password and issues no token of its own, which is the point:
-// credentials stay with the identity provider.
+// Methods tells clients to run their own OAuth2 login against the issuer, so the
+// tower never sees the user's password.
 func (p *provider) Methods() []auth.Method {
 	return []auth.Method{{
 		Kind:     "oauth2",
@@ -115,9 +110,8 @@ func (p *provider) Methods() []auth.Method {
 	}}
 }
 
-// ExchangeCode completes the Authorization Code exchange server-side and returns the
-// token. It uses ClientSecret when the client is confidential and the PKCE verifier
-// otherwise, so a browser can complete either client shape through one endpoint.
+// ExchangeConfigured reports a confidential client. ExchangeCode also serves a
+// public one, sending the PKCE verifier instead of a secret.
 func (p *provider) ExchangeConfigured() bool {
 	return p.cfg.ClientSecret != "" && p.cfg.Issuer != "" && p.cfg.ClientID != ""
 }

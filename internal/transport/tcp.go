@@ -7,15 +7,8 @@ import (
 
 func init() { Register(&tcpTransport{}) }
 
-// tcpTransport carries the yamux session directly over TCP.
-//
-// Note what is absent: no scheme, no path, no handshake. The advertised Address is
-// just "host:port". This is the case that shows why a path can never live in a
-// shared type or in config -- there is nothing here for it to describe.
-//
-// It is preferred over websocket when both peers support it, since it avoids the
-// HTTP upgrade and websocket's per-frame masking, but it needs a directly reachable
-// port so it is not always usable.
+// tcpTransport carries the yamux session directly over TCP. The advertised
+// Address is "host:port".
 type tcpTransport struct{}
 
 func (t *tcpTransport) Name() string { return NameTCP }
@@ -57,9 +50,6 @@ type tcpListener struct {
 	endpoint Endpoint
 }
 
-// Accept turns each inbound TCP connection into a multiplexed session. yamux is
-// applied here just as it is over a websocket, so everything above the transport
-// sees identical semantics.
 func (l *tcpListener) Accept() (Session, error) {
 	conn, err := l.tcp.Accept()
 	if err != nil {

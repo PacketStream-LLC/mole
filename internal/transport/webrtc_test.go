@@ -8,11 +8,8 @@ import (
 	"time"
 )
 
-// memSignaler is an in-memory Signaler pairing two agents.
-//
-// It exists so the WebRTC handshake is testable without a tower. That it can be
-// substituted at all is the point of the Signaler seam: the transport does not know
-// or care that signaling normally travels over the agent's RPC websocket.
+// memSignaler is an in-memory Signaler pairing two agents, so the handshake is
+// testable without a tower.
 type memSignaler struct {
 	id   string
 	role string
@@ -80,13 +77,8 @@ func (s *memSignaler) Recv(peer, sessionID string) (<-chan SignalMessage, func()
 
 func (s *memSignaler) inject(msg SignalMessage) { s.deliver(msg) }
 
-// TestWebRTCRoundTrip runs a real ICE handshake between two peers and carries bytes
-// over the resulting data channel.
-//
-// Both peers are local, so ICE connects on host candidates without needing STUN. That
-// still exercises the parts most likely to be wrong: SDP exchange, candidate
-// buffering before the remote description arrives, data channel detachment, and yamux
-// over the resulting net.Conn.
+// TestWebRTCRoundTrip runs a real ICE handshake between two local peers, which
+// connect on host candidates without STUN.
 func TestWebRTCRoundTrip(t *testing.T) {
 	sigListen, sigDial := newSignalerPair("agent-listen", "agent-dial")
 
@@ -97,9 +89,7 @@ func TestWebRTCRoundTrip(t *testing.T) {
 	}
 	defer ln.Close()
 
-	// The advertised address is the agent's id, not a host:port: a peer reaches it by
-	// signaling. Nothing above the transport could interpret this, which is why
-	// Endpoint.Address is opaque.
+	// The advertised address is the agent's id, not a host:port.
 	ep := ln.Endpoint()
 	if ep.Transport != NameWebRTC {
 		t.Errorf("endpoint transport = %q, want %q", ep.Transport, NameWebRTC)
@@ -108,7 +98,6 @@ func TestWebRTCRoundTrip(t *testing.T) {
 		t.Errorf("endpoint address = %q, want the agent id", ep.Address)
 	}
 
-	// Echo one stream back.
 	accepted := make(chan error, 1)
 	go func() {
 		sess, err := ln.Accept()
@@ -158,9 +147,7 @@ func TestWebRTCRoundTrip(t *testing.T) {
 	}
 }
 
-// Without a Signaler this transport cannot be reached at all, so it declines to
-// listen. Open() treats that as unavailable and degrades to the others rather than
-// advertising an endpoint nothing can dial.
+// Without a Signaler the transport cannot be reached, so it declines to listen.
 func TestWebRTCRequiresSignaler(t *testing.T) {
 	tr := &webrtcTransport{}
 	if ln, err := tr.Listen(ListenConfig{}); err == nil {

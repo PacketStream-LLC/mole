@@ -6,9 +6,8 @@ import (
 	"github.com/PacketStream-LLC/mole/internal/protocol"
 )
 
-// newEphemeralLease returns the persisted deadline and client-facing renewal advice.
-// A zero lifetime deliberately creates a non-expiring, consume-only client: there is
-// no deadline to renew and the reaper remains disabled.
+// newEphemeralLease returns the stored deadline and the client's renewal advice. A
+// zero lifetime means a non-expiring client: no deadline and nothing to renew.
 func (s *Server) newEphemeralLease(now time.Time) (*time.Time, protocol.Lease) {
 	lifetime := s.cfg.Ephemeral.Duration()
 	if lifetime == 0 {

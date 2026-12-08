@@ -21,13 +21,13 @@ import (
 	"github.com/PacketStream-LLC/mole/pkg/tower"
 )
 
-// A rolling restart of ephemeral servers that share ONE public URL behind a load
-// balancer, as a Kubernetes Deployment runs them: clients move off the server that
-// stops, spread back onto the one that returns, the tunnels keep working throughout,
-// and the stopped server's identity does not linger in the fleet.
+// A rolling restart of ephemeral servers that share one public URL behind a load
+// balancer, as a Kubernetes Deployment runs them: clients move off the server that stops,
+// spread back onto the one that returns, the tunnels keep working throughout, and the
+// stopped server's identity does not linger in the fleet.
 //
-// The balancer is round-robin and knows nothing about mole, so most connections land
-// on a server other than the one their address names and are forwarded.
+// The balancer is round-robin and knows nothing about mole, so most connections land on a
+// server other than the one their address names and are forwarded.
 func TestRollingRestartRebalancesEphemeralServers(t *testing.T) {
 	const token = "test-token"
 	const exporters = 6
@@ -108,7 +108,7 @@ func TestRollingRestartRebalancesEphemeralServers(t *testing.T) {
 	}
 	everyTunnelWorks("one server")
 
-	// A second server joins: after its warm-up the tower moves half the clients onto it.
+	// After the second server's warm-up the tower moves half the clients onto it.
 	second := start("kubernetes-02")
 	defer func() { second.cancel(); <-second.done }()
 	waitForBalance(t, ctx, towerURL, token, 3, 3)
@@ -256,8 +256,7 @@ func sameLoads(got, want []int) bool {
 }
 
 // loadBalancer is a round-robin websocket balancer in front of several servers, routing
-// only to backends whose /health is 200 -- what a Kubernetes Service does with
-// readiness. It knows nothing about mole.
+// only to backends whose /health is 200, as a Kubernetes Service does with readiness.
 type loadBalancer struct {
 	url      string
 	mu       sync.Mutex
@@ -334,9 +333,8 @@ func (lb *loadBalancer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 type landing struct{ port, server string }
 
-// misrouted counts connections the balancer handed to a server other than the one
-// their address named, among the servers still running -- each of which had to be
-// forwarded to reach its server.
+// misrouted counts connections the balancer handed to a server other than the one their
+// address named, among the servers still running.
 func (lb *loadBalancer) misrouted(t *testing.T, ctx context.Context, towerURL, token string) int {
 	t.Helper()
 	ports := map[string]string{} // server id -> port, from its peer URL
@@ -356,8 +354,8 @@ func (lb *loadBalancer) misrouted(t *testing.T, ctx context.Context, towerURL, t
 	return n
 }
 
-// A server rides out a brief loss of the tower -- here the tower restarting -- and
-// rejoins under the same identity instead of exiting.
+// A server rides out the tower restarting and rejoins under the same identity instead of
+// exiting.
 func TestServerRejoinsAfterTheTowerRestarts(t *testing.T) {
 	const token = "test-token"
 	addr := freePort(t)

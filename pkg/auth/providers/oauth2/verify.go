@@ -12,9 +12,8 @@ import (
 	"github.com/go-jose/go-jose/v4"
 )
 
-// claims is the validated content of an access token, in the subset this provider
-// interprets. Extra claims are kept in All so the owner/user/admin claims can be
-// configured by name rather than being fixed at compile time.
+// claims is the validated content of an access token. All keeps every claim, so the
+// owner, user and admin claims can be configured by name.
 type claims struct {
 	Subject   string
 	Audiences []string
@@ -24,23 +23,18 @@ type claims struct {
 	All       map[string]any
 }
 
-// signatureAlgorithms is the allow-list of accepted JWS algorithms.
-//
-// It is an allow-list rather than "whatever the token says" on purpose: accepting
-// the alg header unchecked is how the classic "alg: none" and HMAC-confusion attacks
-// work. Only asymmetric algorithms are permitted, so a token can never be forged with
-// a key the issuer published for verification.
+// signatureAlgorithms is the allow-list of accepted JWS algorithms. Trusting the
+// token's alg header allows "alg: none" and HMAC-confusion forgeries, so only
+// asymmetric algorithms are accepted.
 var signatureAlgorithms = []jose.SignatureAlgorithm{
 	jose.RS256, jose.RS384, jose.RS512,
 	jose.ES256, jose.ES384, jose.ES512,
 	jose.PS256, jose.PS384, jose.PS512,
 }
 
-// jwksCache fetches and caches the issuer's signing keys.
-//
-// Keys are refetched when an unknown key id appears, which is how issuer key
-// rotation is handled without restarting. Refetches are rate-limited so a stream of
-// tokens with bogus key ids cannot be turned into a request flood against the issuer.
+// jwksCache fetches and caches the issuer's signing keys. An unknown key id triggers
+// a refetch, which handles key rotation. Refetches are rate-limited so bogus key ids
+// cannot flood the issuer.
 type jwksCache struct {
 	discoverer *discoverer
 	client     *http.Client
@@ -137,7 +131,6 @@ func (j *jwksCache) refresh(ctx context.Context) error {
 	return nil
 }
 
-// verifyJWT validates a signed JWT and returns its claims.
 func (j *jwksCache) verifyJWT(ctx context.Context, raw string, cfg Config) (*claims, error) {
 	sig, err := jose.ParseSigned(raw, signatureAlgorithms)
 	if err != nil {
@@ -168,9 +161,7 @@ func (j *jwksCache) verifyJWT(ctx context.Context, raw string, cfg Config) (*cla
 // clockSkew tolerates small clock differences between the issuer and this tower.
 const clockSkew = 60 * time.Second
 
-// validateClaims enforces the registered claims that bound a token's validity. Each
-// check is required: skipping the issuer check would accept tokens from anyone, and
-// skipping expiry would make a leaked token valid forever.
+// validateClaims enforces the registered claims that bound a token's validity.
 func validateClaims(raw map[string]any, cfg Config) (*claims, error) {
 	c := &claims{All: raw}
 
@@ -182,8 +173,8 @@ func validateClaims(raw map[string]any, cfg Config) (*claims, error) {
 	}
 	c.Audiences = stringList(raw["aud"])
 
-	// Issuer must match exactly. A token from another issuer is not ours to trust,
-	// even if it verifies against a key we happen to hold.
+	// A token from another issuer is not ours to trust, even if it verifies against a
+	// key we hold.
 	iss, _ := raw["iss"].(string)
 	if strings.TrimRight(iss, "/") != strings.TrimRight(cfg.Issuer, "/") {
 		return nil, fmt.Errorf("oauth2: token issuer %q does not match %q", iss, cfg.Issuer)

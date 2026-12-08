@@ -12,13 +12,11 @@ import (
 	"golang.org/x/oauth2"
 )
 
-// promptWriter is where interactive login prompts (URLs, codes) are written. It
-// defaults to stderr so token output on stdout stays clean; tests may override.
+// promptWriter is where login prompts are written. Stderr keeps token output on
+// stdout clean.
 var promptWriter io.Writer = os.Stderr
 
-// Store persists an OAuth2 token to a file with owner-only permissions and
-// yields a refreshing TokenSource that auto-renews via the discovered token
-// endpoint, writing refreshed tokens back to disk.
+// Store persists an OAuth2 token to a file with owner-only permissions.
 type Store struct {
 	path string
 	mu   sync.Mutex
@@ -27,9 +25,8 @@ type Store struct {
 // NewStore returns a Store backed by the given file path.
 func NewStore(path string) *Store { return &Store{path: path} }
 
-// DefaultCredentialsPath returns the conventional credentials location for the
-// given app name, e.g. ~/.config/<app>/credentials.json, honoring
-// XDG_CONFIG_HOME when set.
+// DefaultCredentialsPath returns ~/.config/<app>/credentials.json, honoring
+// XDG_CONFIG_HOME.
 func DefaultCredentialsPath(app string) (string, error) {
 	dir := os.Getenv("XDG_CONFIG_HOME")
 	if dir == "" {
@@ -104,9 +101,8 @@ func (s *Store) Clear() error {
 	return nil
 }
 
-// TokenSource returns an oauth2.TokenSource that reads the stored token and
-// refreshes it against the issuer's discovered token endpoint. Refreshed tokens
-// are persisted back to the store. It returns an error if no token is stored.
+// TokenSource returns a TokenSource that refreshes the stored token at the issuer's
+// token endpoint and writes refreshed tokens back. It fails if no token is stored.
 func (c Config) TokenSource(ctx context.Context, store *Store) (oauth2.TokenSource, error) {
 	tok, err := store.Load()
 	if err != nil {
@@ -124,8 +120,7 @@ func (c Config) TokenSource(ctx context.Context, store *Store) (oauth2.TokenSour
 }
 
 // RefreshSource returns a TokenSource that hands out tok while it is valid and
-// refreshes it against the issuer's discovered token endpoint as a public client once
-// it expires. The caller persists refreshed tokens if it needs to.
+// refreshes it as a public client once it expires. Refreshed tokens are not persisted.
 func (c Config) RefreshSource(ctx context.Context, tok *oauth2.Token) (oauth2.TokenSource, error) {
 	httpClient := httpClientWithTimeout(c.HTTPClient)
 	ctx = context.WithValue(ctx, oauth2.HTTPClient, httpClient)
@@ -142,8 +137,8 @@ func (c Config) RefreshSource(ctx context.Context, tok *oauth2.Token) (oauth2.To
 	return oauth2.ReuseTokenSource(tok, conf.TokenSource(ctx, tok)), nil
 }
 
-// persistingTokenSource wraps a TokenSource and writes any changed token back
-// to the Store, so a refreshed access/refresh token survives process restarts.
+// persistingTokenSource writes any changed token back to the Store, so a refreshed
+// token survives restarts.
 type persistingTokenSource struct {
 	src   oauth2.TokenSource
 	store *Store

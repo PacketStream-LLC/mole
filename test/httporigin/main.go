@@ -1,10 +1,6 @@
-// Command httporigin is a tiny HTTP origin used by the containerized HTTP
-// end-to-end test. It listens on MOLE_HTTP_LISTEN (default ":8088") and serves
-// a deterministic body so a tester can assert an exact match after the request
-// has traversed a mole tunnel and an nginx reverse proxy over a Unix socket.
-//
-// Crucially, in the compose topology this origin's port is NEVER published to
-// the host: it is reachable only through the mole tunnel.
+// Command httporigin is the HTTP origin of the containerized HTTP end-to-end test. It
+// listens on MOLE_HTTP_LISTEN (default ":8088") and serves a fixed body. In the compose
+// topology its port is not published, so it is reachable only through the tunnel.
 package main
 
 import (
@@ -13,7 +9,7 @@ import (
 	"os"
 )
 
-// Body is the deterministic response served at "/".
+// Body is the response served at "/".
 const Body = "mole-http-origin OK\n"
 
 func main() {

@@ -77,8 +77,7 @@ func TestServerReregistrationStaysOwnerless(t *testing.T) {
 	if status != http.StatusOK {
 		t.Fatalf("GET /v1/servers: status %d", status)
 	}
-	// Servers belong to no owner, whichever admin's scope registered them, and
-	// re-registering under another admin's scope must not give it one.
+	// Servers belong to no owner, whichever admin's scope registered them.
 	for _, s := range list.Servers {
 		if s.ID == srv.ID && s.OwnerID != "" {
 			t.Fatalf("re-registration gave the server owner %q", s.OwnerID)

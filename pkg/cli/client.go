@@ -15,15 +15,8 @@ import (
 	"github.com/spf13/cobra"
 )
 
-// newClientCmd builds the `mole` command tree. A client is the single edge role: it
-// signs in to the tower, MAY export local services as tunnels, and can connect to
-// tunnels it owns.
-//
-// The tree has no action of its own. Running the long-lived process is `mole daemon`,
-// named rather than implied: everything else here returns in a moment, and a bare
-// `mole` that instead blocked forever is a surprising thing to discover by typing the
-// binary's name. It also makes the two halves legible in a service unit and in
-// `--help` -- one command runs, the rest control.
+// newClientCmd builds the `mole` command tree. The root has no action of its own: the
+// long-lived process is `mole daemon`, so a bare `mole` cannot block a terminal.
 func newClientCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "client",
@@ -87,20 +80,15 @@ func newDaemonCmd() *cobra.Command {
 			if err := resolveClientAuth(cmd.Context(), &cfg); err != nil {
 				return err
 			}
-			// A client with no tunnels assigned to it yet starts anyway.
-			//
-			// The tower is the single source of truth for which tunnels this client
-			// serves, and registration returns its whole assignment; none of it appears
-			// in any local file. So a client serving nothing is a normal state, not a
-			// misconfiguration: it is reachable, and gains tunnels as they are assigned.
+			// A client with no tunnels starts anyway: the tower assigns them, and none
+			// is a normal state.
 			ctx, cancel := signalContext()
 			defer cancel()
 
 			c := client.NewWithAuthorizer(cfg, clientAuthorizer(cfg))
 			fmt.Printf("mole client starting (tower=%s)\n", cfg.TowerURL)
-			// Say whether reachable tunnels are being exported, and where. Silence here
-			// is what made a mistyped invocation look like a working one: the daemon
-			// started, said nothing, and left no sockets anywhere.
+			// Say whether reachable tunnels are being exported, and where, so a
+			// mistyped invocation does not look like a working one.
 			if cfg.ExportsEnabled() {
 				fmt.Printf("exporting reachable tunnels as sockets in %s\n", exportDirOf(cfg))
 			} else {
@@ -114,16 +102,16 @@ func newDaemonCmd() *cobra.Command {
 	cmd.Flags().StringVar(&flags.Token, "token", "", "authentication token")
 	cmd.Flags().StringVar(&flags.Name, "name", "",
 		"name this client reports to the tower (default: the host name); a rename in the console takes precedence")
-	// There are deliberately no listen flags here. A client never listens: it dials a
-	// server and holds that session open for the server to open streams back down.
+	// No listen flags: a client never listens. It dials a server and holds that session
+	// open for the server to open streams back down.
 	cmd.Flags().BoolVar(&flags.DisableWebRTC, "disable-webrtc", false,
 		"turn off the peer-to-peer path for \"direct\" tunnels. It is on by default: it "+
 			"binds no port, both peers dial out, and a session that cannot negotiate one "+
 			"falls back to a server anyway")
 	cmd.Flags().StringSliceVar(&flags.ICEServers, "ice-server", nil,
 		"STUN/TURN URL for the peer-to-peer path (repeatable); TURN takes turn:user:pass@host:port")
-	// Reaching OTHER tunnels from this machine. The daemon is what holds the socket
-	// open, because a listener lives only as long as the connection serving it -- see
+	// Reaching other tunnels from this machine. The daemon holds the socket open,
+	// because a listener lives only as long as the connection serving it; see
 	// internal/client/export.go.
 	cmd.Flags().BoolVar(&flags.Ephemeral, "ephemeral", false,
 		"delete this client's identity from the tower when it stops, for a client that "+
@@ -138,9 +126,7 @@ func newDaemonCmd() *cobra.Command {
 	return cmd
 }
 
-// exportDirOf reports where the daemon will put its export sockets, so the startup
-// line names the directory an operator has to look in rather than leaving them to infer
-// the default.
+// exportDirOf reports where the daemon puts its export sockets, for the startup line.
 func exportDirOf(cfg config.ClientConfig) string {
 	if cfg.ExportDir != "" {
 		return cfg.ExportDir
@@ -178,28 +164,10 @@ func clientFlags(cmd *cobra.Command) func() (config.ClientConfig, error) {
 	}
 }
 
-// connect opens a molesdk client (consumer) from the resolved client config.
-//
-// It deliberately passes NO state file, so every invocation registers as a fresh,
-// ephemeral client id.
-//
-// Presenting the daemon's own id here was a correctness bug, not a preference. The tower
-// keys one live RPC socket per client id, so a consumer signing in as the daemon's id
-// displaced the daemon's socket -- and when the short-lived command exited, the daemon
-// was left connected but unreachable, with every tunnel it served dark until it
-// reconnected. Running `mole list` took the machine's tunnels down.
-//
-// An ephemeral id is sufficient because a consumer needs AN identity to be brokered to,
-// not THIS one. Reach comes from the credential's owner, not from the agent id, so a
-// fresh id reaches exactly the same tunnels. Nothing else about a consumer is
-// identity-dependent: it exports no tunnels, so it has no assignment to inherit, and it
-// holds no attachment for anything to be brokered through.
-//
-// The daemon's own consuming, which does need a listener to outlive a command, is the
-// export directory -- see internal/client/export.go.
-// connect signs in for one short-lived command (list, export, connect). It is
-// ephemeral: a permanent identity per run would leave a client row behind every time,
-// and reusing the daemon's would displace the running daemon.
+// connect signs in for one short-lived command (list, export, connect) under an
+// ephemeral client id. The tower keeps one live RPC socket per client id, so reusing
+// the daemon's id would displace the running daemon; reach comes from the credential's
+// owner, so a fresh id reaches the same tunnels.
 func connect(ctx context.Context, cfg config.ClientConfig) (*molesdk.Client, error) {
 	return molesdk.Connect(ctx, molesdk.Options{
 		TowerURL:  cfg.TowerURL,
@@ -345,12 +313,10 @@ func newClientConnectCmd() *cobra.Command {
 	return cmd
 }
 
-// pipe carries in to conn and conn to out until the far end closes or ctx ends.
-//
-// The end of in does not end it: `printf 'GET / ...' | mole connect` sends its whole
-// request at once, and quitting then dropped the response. A stream that can half-close
-// is told no more is coming; a blocking read of in is never waited on, since it does not
-// unblock when the far end closes.
+// pipe carries in to conn and conn to out until the far end closes or ctx ends. The end
+// of in does not end it, or a request piped in whole would lose its response: a stream
+// that can half-close is told no more is coming. A blocking read of in is never waited
+// on, since it does not unblock when the far end closes.
 func pipe(ctx context.Context, conn net.Conn, in io.Reader, out io.Writer) {
 	go func() {
 		_, _ = io.Copy(conn, in)
@@ -369,7 +335,6 @@ func pipe(ctx context.Context, conn net.Conn, in io.Reader, out io.Writer) {
 	}
 }
 
-// openExportListener opens the requested UDS or TCP listener.
 func openExportListener(uds, tcp string) (net.Listener, string, error) {
 	if uds != "" {
 		if err := exportdir.RemoveStaleSocket(uds); err != nil {

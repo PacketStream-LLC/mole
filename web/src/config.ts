@@ -1,11 +1,5 @@
-// Deployment configuration for the admin UI.
-//
-// The tower reports how it expects callers to authenticate at runtime, via
-// /v1/auth/methods: the provider name, whether OAuth2 is available and with which
-// issuer/client/scopes, and whether a scope header is required. The UI reads that
-// response rather than values baked into this bundle, so one image serves every
-// deployment -- a local tower in token mode and a vendor tower behind an OIDC
-// issuer -- with no build-time configuration and no rebuild to change it.
+// The tower reports how callers authenticate at runtime via /v1/auth/methods, so one
+// bundle serves every deployment with no build-time auth configuration.
 
 import type { components } from "./api/schema";
 
@@ -27,10 +21,8 @@ export interface ProviderRequestInput {
   required: boolean;
 }
 
-// towerBaseURL is where API calls go. Empty means the same origin, which is the
-// embedded-UI case; a separately hosted build sets it at build time. It is the one
-// thing that is genuinely a property of where the bundle runs, not of the tower's
-// auth config.
+// towerBaseURL is where API calls go. Empty means the same origin (the embedded UI); a
+// separately hosted build sets VITE_TOWER_URL at build time.
 export const towerBaseURL: string = import.meta.env.VITE_TOWER_URL ?? "";
 
 const DEFAULT_SCOPES = ["openid", "profile", "offline_access"];
@@ -56,9 +48,8 @@ export function oidcConfigFrom(res: AuthMethodsResponse | undefined): OIDCConfig
 }
 
 /**
- * scopeSelectorFrom returns the scope header this deployment requires, or null when
- * the tower scopes by the caller's identity alone. The label defaults to "Scope" so
- * the UI always has something to show.
+ * providerRequestInputsFrom returns the extra request headers (e.g. a scope) this
+ * tower's auth methods ask the operator to supply.
  */
 export function providerRequestInputsFrom(
   res: AuthMethodsResponse | undefined,
@@ -78,10 +69,9 @@ export function providerRequestInputsFrom(
 }
 
 /**
- * tokenExchangeURL returns the absolute URL the browser posts its authorization code
- * to for the tower to exchange server-side, or null when the tower does not offer it.
- * It is required for a confidential client (the browser cannot hold the secret) and
- * optional for a public one, where the browser can exchange the code itself.
+ * tokenExchangeURL returns the absolute URL the browser posts its authorization code to
+ * for a server-side exchange, or null when the tower does not offer one. A confidential
+ * client requires it, since the browser cannot hold the secret.
  */
 export function tokenExchangeURL(res: AuthMethodsResponse | undefined): string | null {
   const path = res?.token_exchange_path;

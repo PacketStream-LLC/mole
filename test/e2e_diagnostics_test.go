@@ -1,11 +1,7 @@
 package e2e
 
-// Reporting a failure that used to be silent.
-//
-// An export socket accepts a connection, brokering the session fails, and the connection
-// is closed. To whoever is on the far end -- socat, nginx, psql -- that is a bare "broken
-// pipe" with no indication of which hop failed or why, while the reason was known at the
-// moment it happened and thrown away.
+// An export socket that cannot broker its session closes the connection, which the far
+// end sees as a bare broken pipe. These tests check the daemon logs the reason.
 
 import (
 	"bytes"
@@ -25,12 +21,8 @@ import (
 	"github.com/PacketStream-LLC/mole/pkg/molesdk"
 )
 
-// A tunnel that cannot be reached reports WHY, rather than closing the connection
-// silently.
-//
-// The setup is the real one: a tunnel exists, so a socket is bound for it, but no server
-// is running to carry a relayed session. Connecting to the socket therefore fails at the
-// broker, which is precisely the case that produced an unexplained broken pipe.
+// A tunnel exists, so a socket is bound for it, but no server is running to carry a
+// relayed session. Connecting to the socket must report why it failed.
 func TestUnreachableTunnelReportsWhy(t *testing.T) {
 	const token = "test-token"
 	echoAddr := startEchoServer(t)
@@ -39,7 +31,6 @@ func TestUnreachableTunnelReportsWhy(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
-	// Deliberately NO server agent: a relayed tunnel has nothing to carry it.
 	stateFile := filepath.Join(t.TempDir(), "exporter.state.json")
 	runClientOnce(t, ctx, config.ClientConfig{
 		TowerURL: towerURL, Token: token, Name: "exporter", StateFile: stateFile,
@@ -54,8 +45,7 @@ func TestUnreachableTunnelReportsWhy(t *testing.T) {
 		t.Fatalf("create tunnel: %v", err)
 	}
 
-	// Capture what the export path reports. Not parallel: the log destination is
-	// process-wide.
+	// Not parallel: the log destination is process-wide.
 	var out lockedBuffer
 	restore := logs.SetOutput(&out)
 	defer restore()
@@ -79,8 +69,7 @@ func TestUnreachableTunnelReportsWhy(t *testing.T) {
 	exp := consumer.Export(ctx, tun.ID, ln)
 	defer exp.Close()
 
-	// Connect and write, the way socat does. The write may succeed into the socket
-	// buffer; what matters is that the daemon said why it could not carry it.
+	// The write may succeed into the socket buffer.
 	conn, err := net.Dial("unix", sockPath)
 	if err != nil {
 		t.Fatalf("dial %s: %v", sockPath, err)
@@ -97,25 +86,20 @@ func TestUnreachableTunnelReportsWhy(t *testing.T) {
 		t.Errorf("the report does not name the tunnel, so an operator cannot tell which "+
 			"one failed: %q", got)
 	}
-	// The cause has to travel too. "could not reach it" alone is the same dead end as a
-	// broken pipe; "no server available" is the sentence that says what to fix.
+	// The cause has to be reported too.
 	if !strings.Contains(got, "server") {
 		t.Errorf("the report does not carry the reason the broker gave: %q", got)
 	}
-	// And it must say WHICH cause it was. This setup registers the exporting client and
-	// stops it, so the tunnel exists while nothing is serving it.
+	// The exporting client was registered and stopped, so the cause is that it is not
+	// connected.
 	if !strings.Contains(got, "not connected") {
 		t.Errorf("the report does not distinguish this cause from the others, so an "+
 			"operator still has to check each one: %q", got)
 	}
 }
 
-// Each way a session can fail to be brokered says which one it was.
-//
-// "no server available" covers four different problems with four different fixes: the
-// exporting client is offline, it is online but attached to nothing, the server it
-// attached to went away, or no transport is shared between the consumer and that server.
-// An operator told only the first half has to check all four.
+// A broker denial says which cause it was: the exporting client is offline, it is
+// attached to nothing, its server went away, or no transport is shared.
 func TestBrokerDenialNamesTheCause(t *testing.T) {
 	t.Parallel()
 	const token = "test-token"
@@ -134,7 +118,7 @@ func TestBrokerDenialNamesTheCause(t *testing.T) {
 
 	rest := towerclient.NewREST(towerURL, auth.BearerAuthorizer(token))
 
-	// 1. The exporting client has never connected: registered, then gone.
+	// 1. The exporting client registered and is gone.
 	stateFile := filepath.Join(t.TempDir(), "exporter.state.json")
 	runClientOnce(t, ctx, config.ClientConfig{
 		TowerURL: towerURL, Token: token, Name: "exporter", StateFile: stateFile,
@@ -154,8 +138,7 @@ func TestBrokerDenialNamesTheCause(t *testing.T) {
 		t.Errorf("an offline exporting client should be reported as such, got: %v", err)
 	}
 
-	// 2. The exporting client IS connected, but no server exists for it to attach to.
-	// A different cause, and it must read differently.
+	// 2. The exporting client is connected, but no server exists for it to attach to.
 	startClientCfg(t, ctx, config.ClientConfig{
 		TowerURL: towerURL, Token: token, Name: "exporter", StateFile: stateFile,
 	})

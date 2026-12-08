@@ -1,17 +1,8 @@
 package e2e
 
-// Tunnel management.
-//
-// The tower is the single source of truth for which tunnels exist. Three things follow,
-// and all are tested here:
-//
-//   - A tunnel id is STABLE. The tower allocates it, so a client reconnecting leaves the
-//     rows alone. An id that churned on every reconnect could not be a handle for
-//     anything.
-//   - A tunnel is defined on the TOWER and served by the client, with no local config
-//     for it, and survives that client reconnecting.
-//   - Registration WRITES NO TUNNEL. It is the one operation an agent performs
-//     unprompted on every start, so it is where a second authority would appear.
+// Tunnel management. The tower is the only authority on which tunnels exist: it allocates
+// stable tunnel ids, tunnels are defined on it with no client-side config, and
+// registering a client writes no tunnel.
 
 import (
 	"context"
@@ -39,10 +30,6 @@ func createTunnel(t *testing.T, ctx context.Context, towerURL, token string, req
 }
 
 // A tunnel id must survive a client reconnect.
-//
-// The tower allocates the id, so it is a handle a console, an export or an operator's
-// bookmark can hold. Reconnecting is the event most likely to churn it, so that is what
-// this replays.
 func TestTunnelIDsAreStableAcrossReconnect(t *testing.T) {
 	t.Parallel()
 	const token = "test-token"
@@ -54,8 +41,8 @@ func TestTunnelIDsAreStableAcrossReconnect(t *testing.T) {
 
 	startServerAgent(t, ctx, towerURL, token, "server")
 
-	// The same client identity registers twice, which is what a restart looks like to
-	// the tower: a persisted client id replayed.
+	// The same persisted client id registers twice, which is what a restart looks like to
+	// the tower.
 	stateFile := filepath.Join(t.TempDir(), "exporter.state.json")
 	cfg := config.ClientConfig{
 		TowerURL:  towerURL,
@@ -77,12 +64,8 @@ func TestTunnelIDsAreStableAcrossReconnect(t *testing.T) {
 	}
 }
 
-// A tunnel defined on the TOWER is served by the client, and reconnecting that client
+// A tunnel defined on the tower is served by the client, and reconnecting that client
 // does not destroy it.
-//
-// This is the cloudflared-shaped case: an operator sets the target in the console, the
-// client is assigned it and reverse-proxies to it. The client's own config never
-// mentions it.
 func TestTowerDefinedTunnelSurvivesReconnectAndCarriesBytes(t *testing.T) {
 	t.Parallel()
 	const token = "test-token"
@@ -94,7 +77,6 @@ func TestTowerDefinedTunnelSurvivesReconnectAndCarriesBytes(t *testing.T) {
 
 	startServerAgent(t, ctx, towerURL, token, "server")
 
-	// A client with nothing defined for it yet.
 	stateFile := filepath.Join(t.TempDir(), "exporter.state.json")
 	cfg := config.ClientConfig{
 		TowerURL:  towerURL,
@@ -108,7 +90,6 @@ func TestTowerDefinedTunnelSurvivesReconnectAndCarriesBytes(t *testing.T) {
 
 	clientID := clientIDFromState(t, stateFile)
 
-	// The operator defines the tunnel, including where it points.
 	defined := createTunnel(t, ctx, towerURL, token, protocol.CreateTunnelRequest{
 		ClientID: clientID,
 		Name:     "console-echo",
@@ -118,7 +99,7 @@ func TestTowerDefinedTunnelSurvivesReconnectAndCarriesBytes(t *testing.T) {
 		t.Fatalf("target = %q, want %q", defined.Target, echoAddr)
 	}
 
-	// The client reconnects and must be ASSIGNED that tunnel, not wipe it.
+	// The client reconnects and must be assigned that tunnel, not wipe it.
 	assigned := runClientOnce(t, ctx, cfg)
 	if len(assigned) != 1 {
 		t.Fatalf("a tower-defined tunnel did not survive the client reconnect: assigned %d", len(assigned))
@@ -130,8 +111,6 @@ func TestTowerDefinedTunnelSurvivesReconnectAndCarriesBytes(t *testing.T) {
 		t.Fatalf("the client was not told where the tunnel points: target = %q", assigned[0].Target)
 	}
 
-	// Now run the client for real and prove the bytes flow to the local target it was
-	// only ever told about by the tower.
 	startClientCfg(t, ctx, cfg)
 
 	consumer := connectSDK(t, ctx, molesdk.Options{
@@ -148,11 +127,6 @@ func TestTowerDefinedTunnelSurvivesReconnectAndCarriesBytes(t *testing.T) {
 }
 
 // The management read carries the target; the consumer-facing read must not.
-//
-// Both describe the same row, and the difference is the audience: whoever manages a
-// tunnel has to see where it points, and a consumer must never learn it. Keeping them as
-// two endpoints is what makes that a property of the type rather than of remembering to
-// clear a field.
 func TestTunnelConfigCarriesTargetAndTunnelInfoDoesNot(t *testing.T) {
 	t.Parallel()
 	const token = "test-token"
@@ -177,7 +151,6 @@ func TestTunnelConfigCarriesTargetAndTunnelInfoDoesNot(t *testing.T) {
 		Target:   echoAddr,
 	})
 
-	// The management read is what an edit form populates from.
 	cfg, status := apiGet[protocol.TunnelDetail](t, ctx, towerURL, token,
 		"/v1/tunnels/"+created.ID+"/config")
 	if status != http.StatusOK {
@@ -187,8 +160,7 @@ func TestTunnelConfigCarriesTargetAndTunnelInfoDoesNot(t *testing.T) {
 		t.Fatalf("config target = %q, want %q", cfg.Target, echoAddr)
 	}
 
-	// The consumer-facing read has nowhere to put a target, so the raw body must not
-	// contain the address at all.
+	// The raw body must not contain the address at all.
 	raw, status := apiGetRaw(t, ctx, towerURL, token, "/v1/tunnels/"+created.ID)
 	if status != http.StatusOK {
 		t.Fatalf("GET tunnel: status %d", status)
@@ -198,18 +170,9 @@ func TestTunnelConfigCarriesTargetAndTunnelInfoDoesNot(t *testing.T) {
 	}
 }
 
-// Registering a client must not create, alter or remove a single tunnel.
-//
-// This is the invariant that makes the tower the only authority. Registration is the
-// one write an agent performs unprompted, on every start, so it is exactly where a
-// second authority reappears: a client that could report tunnels would overwrite a
-// target an operator had just set in the console, silently, on its next restart.
-//
-// The assertion is against the API rather than the client's own view, because the
-// question is what the TOWER holds. The tunnel set is read before and after, including
-// each target, and a fresh registration is thrown at it in three shapes: with no
-// persisted id, re-attaching to the issued one, and re-attaching after a target was
-// edited underneath.
+// Registering a client must not create, alter or remove a tunnel. The tower's tunnel set,
+// targets included, is read through the API before and after registrations with no
+// persisted id, with the issued one, and after a target edit.
 func TestRegistrationCannotWriteTunnels(t *testing.T) {
 	t.Parallel()
 	const token = "test-token"
@@ -220,7 +183,6 @@ func TestRegistrationCannotWriteTunnels(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
-	// A client with an identity, and two tunnels defined on it through the tower.
 	stateFile := filepath.Join(t.TempDir(), "exporter.state.json")
 	cfg := config.ClientConfig{
 		TowerURL:  towerURL,
@@ -242,11 +204,11 @@ func TestRegistrationCannotWriteTunnels(t *testing.T) {
 		t.Fatalf("the tower holds %d tunnels before registering, want the 2 just defined", len(before))
 	}
 
-	// Re-attaching with the persisted id: the shape a restart takes.
+	// Re-attaching with the persisted id, as a restart does.
 	runClientOnce(t, ctx, cfg)
 	assertTunnelSetUnchanged(t, ctx, towerURL, token, before, "re-registering with a persisted id")
 
-	// A brand new client registering: nothing may appear for it either.
+	// A new client registering.
 	fresh := config.ClientConfig{
 		TowerURL:  towerURL,
 		Token:     token,
@@ -258,8 +220,7 @@ func TestRegistrationCannotWriteTunnels(t *testing.T) {
 	}
 	assertTunnelSetUnchanged(t, ctx, towerURL, token, before, "registering a new client")
 
-	// The case the removal exists for: an operator edits a target, and the client
-	// restarts. The edit must stand.
+	// An operator edits a target and the client restarts. The edit must stand.
 	edited := apiPatchJSON(t, ctx, towerURL, token, "/v1/tunnels/"+before["echo"].ID,
 		protocol.UpdateTunnelRequest{Target: &otherAddr})
 	if edited != http.StatusOK {
@@ -273,19 +234,15 @@ func TestRegistrationCannotWriteTunnels(t *testing.T) {
 	assigned := runClientOnce(t, ctx, cfg)
 	assertTunnelSetUnchanged(t, ctx, towerURL, token, afterEdit,
 		"re-registering after an operator edited a target")
-	// And the client is told the edited target, so it serves what the console says.
+	// The client is told the edited target.
 	for _, a := range assigned {
 		if a.Name == "echo" && a.Target != otherAddr {
 			t.Fatalf("the client was assigned the stale target %q, want %q", a.Target, otherAddr)
 		}
 	}
 
-	// Finally, a caller that TRIES. The wire body is written by hand, because the Go
-	// type no longer has the field at all -- and a request being unrepresentable in
-	// this repo's own client says nothing about what the tower does with one.
-	//
-	// Either answer is correct: refuse it, or ignore the extra key. What must not
-	// happen is the tunnel changing.
+	// The wire body is written by hand because the Go type has no tunnels field. The
+	// tower may refuse it or ignore the extra key; the tunnel must not change.
 	status := apiPostRawJSON(t, ctx, towerURL, token, "/v1/clients", `{
 		"id": "`+clientID+`",
 		"name": "exporter",
@@ -302,11 +259,8 @@ func TestRegistrationCannotWriteTunnels(t *testing.T) {
 		"a registration that hand-crafted a tunnels field")
 }
 
-// tunnelSetFromAPI reads every tunnel the tower holds, keyed by name, with its target.
-//
-// The target comes from the management read, because that is the field a registration
-// used to overwrite -- a set of ids alone would pass while the addresses were being
-// silently rewritten.
+// tunnelSetFromAPI reads every tunnel the tower holds, keyed by name, with its target
+// from the management read.
 func tunnelSetFromAPI(t *testing.T, ctx context.Context, towerURL, token string) map[string]protocol.TunnelDetail {
 	t.Helper()
 	list, status := apiGet[protocol.ListTunnelsResponse](t, ctx, towerURL, token, "/v1/tunnels")
@@ -325,9 +279,8 @@ func tunnelSetFromAPI(t *testing.T, ctx context.Context, towerURL, token string)
 	return out
 }
 
-// assertTunnelSetUnchanged fails if the tower's tunnels differ from want in any way a
-// registration could have caused: one added, one removed, or one's id, target or mode
-// altered.
+// assertTunnelSetUnchanged fails if a tunnel was added or removed, or one's id, target or
+// mode differs from want.
 func assertTunnelSetUnchanged(t *testing.T, ctx context.Context, towerURL, token string, want map[string]protocol.TunnelDetail, after string) {
 	t.Helper()
 	got := tunnelSetFromAPI(t, ctx, towerURL, token)
@@ -370,8 +323,7 @@ func TestCreateTunnelRequiresOwningTheClient(t *testing.T) {
 	})
 	clientA := clientIDFromState(t, stateFile)
 
-	// Owner B may not define a tunnel on owner A's client. 404, not 403: whether that
-	// client id exists is itself information.
+	// 404, not 403: whether that client id exists is itself information.
 	status := apiPostJSON(t, ctx, towerURL, "token-b", "/v1/tunnels",
 		protocol.CreateTunnelRequest{ClientID: clientA, Name: "sneaky", Target: echoAddr})
 	if status != http.StatusNotFound {

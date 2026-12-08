@@ -1,16 +1,9 @@
 package tower
 
-// Local account administration.
-//
-// These endpoints exist only for a provider that OWNS its user records: it makes no
-// sense to create an account in a tower whose identities live in an external issuer.
-// Rather than registering conditionally -- which would drop the operations out of the
-// OpenAPI document, since that is built from a zero-value Server -- they are always
-// registered and report 501 when the active provider cannot administer users. That
-// mirrors how password sign-in already behaves.
-//
-// Authorization here requires Principal.Admin, the same credential that grants
-// global resource reach.
+// Local account administration, for a provider that owns its user records. The
+// routes are always registered, since the OpenAPI document is built from a
+// zero-value Server, and answer 501 when the provider cannot administer users. They
+// require Principal.Admin.
 
 import (
 	"context"
@@ -24,7 +17,6 @@ import (
 	"github.com/danielgtaylor/huma/v2"
 )
 
-// registerUserRoutes wires local account administration onto the API.
 func (s *Server) registerUserRoutes(api huma.API) {
 	huma.Register(api, huma.Operation{
 		OperationID: "list-users",
@@ -67,8 +59,6 @@ func (s *Server) registerUserRoutes(api huma.API) {
 	}, s.handleSetUserAdmin)
 }
 
-// userAdmin returns the provider's account-administration capability, or a 501 when
-// the active provider does not own its accounts.
 func (s *Server) userAdmin() (auth.UserAdministrator, error) {
 	ua, ok := s.provider.(auth.UserAdministrator)
 	if !ok {
@@ -78,12 +68,8 @@ func (s *Server) userAdmin() (auth.UserAdministrator, error) {
 	return ua, nil
 }
 
-// requireAccountAdmin authorizes account administration.
-//
-// It returns 403 rather than the 404 the resource endpoints use. That convention
-// hides whether a given resource id exists; here the endpoint itself is not a
-// secret, and answering "not found" for an operation the caller simply may not
-// perform would be actively misleading.
+// requireAccountAdmin answers 403, not the 404 the resource endpoints use: the
+// endpoint itself is not a secret.
 func (s *Server) requireAccountAdmin(ctx context.Context) (auth.UserAdministrator, error) {
 	ua, err := s.userAdmin()
 	if err != nil {
@@ -95,8 +81,6 @@ func (s *Server) requireAccountAdmin(ctx context.Context) (auth.UserAdministrato
 	return ua, nil
 }
 
-// userError maps provider-level failures onto HTTP status codes. The provider owns
-// the invariants; this only translates them.
 func userError(action string, err error) error {
 	switch {
 	case errors.Is(err, local.ErrUserNotFound):
@@ -158,8 +142,8 @@ func (s *Server) handleCreateUser(ctx context.Context, in *createUserInput) (*cr
 	}
 	account, err := ua.CreateAccount(ctx, in.Body.Username, in.Body.Password, in.Body.Admin)
 	if err != nil {
-		// A duplicate username or a rejected password is the caller's mistake, and the
-		// provider's message names which, so it is worth passing through.
+		// A duplicate username or rejected password is the caller's mistake, and the
+		// provider's message says which.
 		return nil, huma.Error400BadRequest(err.Error())
 	}
 	return &createUserOutput{Status: http.StatusCreated, Body: userInfo(account)}, nil
@@ -180,8 +164,7 @@ func (s *Server) handleDeleteUser(ctx context.Context, in *deleteUserInput) (*de
 	if err != nil {
 		return nil, err
 	}
-	// Self-deletion would strand the caller mid-session; refusing is clearer than
-	// letting the next request fail as unauthenticated.
+	// Self-deletion would strand the caller mid-session.
 	if in.ID == principalFromContext(ctx).UserID {
 		return nil, huma.Error409Conflict("cannot delete the account you are signed in as")
 	}
@@ -233,8 +216,7 @@ func (s *Server) handleSetUserAdmin(ctx context.Context, in *setUserAdminInput) 
 	if err != nil {
 		return nil, err
 	}
-	// Self-demotion is refused for the same reason self-deletion is: it revokes the
-	// caller's own ability to undo it.
+	// Self-demotion would revoke the caller's own ability to undo it.
 	if in.ID == principalFromContext(ctx).UserID && !in.Body.Admin {
 		return nil, huma.Error409Conflict("cannot revoke admin from the account you are signed in as")
 	}

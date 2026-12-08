@@ -8,12 +8,8 @@ import (
 // healthPath is served on the websocket listener next to the data path.
 const healthPath = "/health"
 
-// health answers a supervisor's readiness probe.
-//
-// Ready means the tower can hand this server new work: registered, endpoints
-// announced, and not draining. A rolling restart needs exactly that -- it must not take
-// the next server down until the replacement is genuinely usable. A draining server is
-// alive but not ready, so liveness must not be probed here: probe the port instead.
+// health answers a supervisor's readiness probe. Ready means registered, announced and
+// not draining. A draining server is alive but not ready, so probe the port for liveness.
 type health struct {
 	ready atomic.Bool
 }

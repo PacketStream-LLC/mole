@@ -11,17 +11,15 @@ import (
 	"github.com/PacketStream-LLC/mole/pkg/tower"
 )
 
-// TestServerManagementIsAdminOnly verifies servers are admin-managed end to end: only
-// an admin registers or deletes one, a server registered under an admin's project
-// scope gives that project's members no claim on it, and only an admin may hold a
-// server's RPC session -- the session exporters of every owner attach to.
+// TestServerManagementIsAdminOnly checks that only an admin registers or deletes a
+// server, that a server registered under an admin's project scope gives that project's
+// members no claim on it, and that only an admin may hold its RPC session.
 func TestServerManagementIsAdminOnly(t *testing.T) {
 	t.Parallel()
 	const memberToken, scopedAdminToken = "member-token", "scoped-admin-token"
 	resolver := localResolver(t, map[string]auth.Principal{
 		memberToken: {OwnerID: "project-a", UserID: "member"},
-		// An admin acting with a project selected: before this change the server it
-		// registered became owned by that project.
+		// An admin acting with a project selected.
 		scopedAdminToken: {OwnerID: "project-a", UserID: "admin", Admin: true},
 	})
 	towerURL := startTower(t, config.TowerConfig{}, tower.WithResolver(resolver))
@@ -38,8 +36,8 @@ func TestServerManagementIsAdminOnly(t *testing.T) {
 		t.Fatalf("admin register: status %d", status)
 	}
 
-	// The member's project was the admin's scope, yet the member may neither connect
-	// as the server nor delete it.
+	// The member's project was the admin's scope, yet the member may neither connect as
+	// the server nor delete it.
 	if _, status := apiGetRaw(t, ctx, towerURL, memberToken, "/v1/servers/"+srv.ID+"/rpc"); status != http.StatusForbidden {
 		t.Fatalf("member opened the server's RPC: status %d, want 403", status)
 	}

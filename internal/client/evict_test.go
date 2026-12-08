@@ -19,9 +19,7 @@ func (session *evictionSession) Close() error {
 	return nil
 }
 
-// An eviction moves the client off a draining server without cutting the session: the
-// attach loop re-attaches elsewhere first, and the old session keeps carrying the
-// streams already in it until the server closes it.
+// An eviction moves the client off a draining server without closing the session.
 func TestEvictServerSignalsDetachWithoutClosing(t *testing.T) {
 	client := New(config.ClientConfig{})
 	current := &evictionSession{}
@@ -45,7 +43,7 @@ func TestEvictServerSignalsDetachWithoutClosing(t *testing.T) {
 		t.Fatal("eviction closed the session, cutting the streams still flowing through it")
 	}
 
-	// A repeated eviction (the tower re-sends on a racing attach) must not panic on an
+	// The tower re-sends an eviction on a racing attach, which must not panic on an
 	// already-closed channel.
 	client.evictServer("server-1", "")
 }

@@ -1,17 +1,10 @@
-// Command e2ectl is the container-level end-to-end verifier. It connects to a
-// mole tower as a consumer (client role by default, server role when
-// MOLE_E2E_ROLE=server), finds the tunnel named MOLE_E2E_TUNNEL ("echo" by
-// default), dials it through the directly brokered tunnel connection and asserts a
-// byte round-trip. It exits 0 on success and non-zero on any failure, so a
-// docker-compose run can gate on its exit code.
+// Command e2ectl is the container-level end-to-end verifier. It connects to a tower as a
+// consumer (server role when MOLE_E2E_ROLE=server), dials the tunnel named
+// MOLE_E2E_TUNNEL (default "echo") and round-trips bytes, exiting non-zero on failure.
 //
-// Credentials come from MOLE_USERNAME/MOLE_PASSWORD (a password sign-in, which is how
-// a real client authenticates) or from MOLE_TOKEN.
-//
-// MOLE_E2E_TENANT_USER additionally checks OWNERSHIP ISOLATION after the round-trip
-// succeeds: it provisions that unrelated account (needing MOLE_E2E_ADMIN_TOKEN) and
-// requires that it can NOT reach the same tunnel. It runs in this process rather than
-// a second container so it cannot be stranded by compose teardown ordering.
+// Credentials come from MOLE_USERNAME/MOLE_PASSWORD or MOLE_TOKEN. With
+// MOLE_E2E_TENANT_USER set it also provisions that account (needs MOLE_E2E_ADMIN_TOKEN)
+// and requires that it cannot reach the same tunnel.
 package main
 
 import (
@@ -60,22 +53,19 @@ func run() error {
 		return err
 	}
 
-	// 1. Connect to the tower, retrying until it is reachable and the exporter
-	//    has had time to register its tunnel.
+	// Retry until the tower is reachable and the exporter has registered its tunnel.
 	c, err := connect(ctx, molesdk.Options{TowerURL: towerURL, Token: token, Name: "e2ectl", Role: role})
 	if err != nil {
 		return fmt.Errorf("connect tower %s: %w", towerURL, err)
 	}
 	defer c.Close()
 
-	// 2. Find the named tunnel.
 	tunnelID, err := waitForTunnel(ctx, c, tunnelName)
 	if err != nil {
 		return err
 	}
 	fmt.Printf("e2ectl: found tunnel %q id=%s\n", tunnelName, tunnelID)
 
-	// 3. Dial it and assert a byte round-trip through the echo target.
 	conn, err := dial(ctx, c, tunnelID)
 	if err != nil {
 		return fmt.Errorf("dial tunnel %s: %w", tunnelID, err)
@@ -101,8 +91,8 @@ func run() error {
 	return nil
 }
 
-// checkTenantDenied asserts that an unrelated account cannot reach the tunnel this
-// run just used. Ownership isolation is only demonstrated by the case that must fail.
+// checkTenantDenied asserts that an unrelated account cannot reach the tunnel this run
+// used.
 func checkTenantDenied(ctx context.Context, towerURL, tenant, tunnelID string) error {
 	password := env("MOLE_E2E_TENANT_PASSWORD", "e2e-tenant-password")
 	if err := provisionUser(ctx, towerURL, tenant, password); err != nil {
@@ -114,8 +104,8 @@ func checkTenantDenied(ctx context.Context, towerURL, tenant, tunnelID string) e
 		return fmt.Errorf("sign in as %s: %w", tenant, err)
 	}
 
-	// A tenant session must not register a server: that would grant it reach over
-	// every other owner's tunnels.
+	// A tenant session must not register a server: that would grant it reach over every
+	// other owner's tunnels.
 	if _, err := molesdk.Connect(ctx, molesdk.Options{
 		TowerURL: towerURL, Token: resp.Token, Name: "e2ectl-tenant-server",
 		Role: molesdk.RoleServer,
@@ -142,8 +132,8 @@ func checkTenantDenied(ctx context.Context, towerURL, tenant, tunnelID string) e
 	return nil
 }
 
-// provisionUser creates an account using an admin token. It tolerates an existing
-// account so a rerun is idempotent.
+// provisionUser creates an account using an admin token. An existing account is not an
+// error, so a rerun works.
 func provisionUser(ctx context.Context, towerURL, user, password string) error {
 	admin := strings.TrimSpace(os.Getenv("MOLE_E2E_ADMIN_TOKEN"))
 	if admin == "" {
@@ -158,7 +148,7 @@ func provisionUser(ctx context.Context, towerURL, user, password string) error {
 			fmt.Printf("e2ectl: provisioned account %s\n", user)
 			return nil
 		}
-		// 400 means the account is already there, which is success for our purposes.
+		// 400 means the account already exists.
 		if strings.Contains(err.Error(), "status 400") {
 			return nil
 		}
@@ -172,16 +162,15 @@ func provisionUser(ctx context.Context, towerURL, user, password string) error {
 	return fmt.Errorf("provision account %s: %w", user, lastErr)
 }
 
-// credential resolves the bearer token to use: a password sign-in when a username is
-// supplied (the flow a real client uses), otherwise a pre-issued MOLE_TOKEN.
+// credential returns the bearer token to use: from a password sign-in when a username is
+// supplied, otherwise MOLE_TOKEN.
 func credential(ctx context.Context, towerURL string) (string, error) {
 	user := strings.TrimSpace(os.Getenv("MOLE_USERNAME"))
 	if user == "" {
 		return os.Getenv("MOLE_TOKEN"), nil
 	}
 	rest := towerclient.NewREST(towerURL, nil)
-	// The tower may still be starting, so retry the sign-in rather than failing on a
-	// cold start.
+	// The tower may still be starting.
 	var lastErr error
 	for {
 		resp, err := rest.SignIn(ctx, user, os.Getenv("MOLE_PASSWORD"))

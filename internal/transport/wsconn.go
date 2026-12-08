@@ -7,10 +7,8 @@ import (
 	"time"
 )
 
-// wsConn is the subset of the gorilla/fasthttp websocket Conn API needed to
-// expose a websocket as a streaming net.Conn. Both github.com/gorilla/websocket
-// and github.com/fasthttp/websocket satisfy this, which lets the same yamux
-// stack run on the client (gorilla) and the fasthttp-based server (fiber).
+// wsConn is the websocket surface needed to expose a connection as a net.Conn.
+// Both gorilla/websocket and fasthttp/websocket conns satisfy it.
 type wsConn interface {
 	ReadMessage() (messageType int, p []byte, err error)
 	WriteMessage(messageType int, data []byte) error
@@ -21,12 +19,12 @@ type wsConn interface {
 	RemoteAddr() net.Addr
 }
 
-// binaryMessage is the websocket opcode for binary frames (RFC 6455). Declared
-// locally to avoid importing a specific websocket package here.
+// binaryMessage is the websocket opcode for binary frames (RFC 6455), declared
+// here to avoid importing a websocket package.
 const binaryMessage = 2
 
-// wsNetConn adapts a websocket connection to net.Conn by treating each binary
-// message as a chunk of a byte stream. yamux runs on top of this.
+// wsNetConn adapts a websocket to net.Conn by treating each binary message as
+// a chunk of a byte stream.
 type wsNetConn struct {
 	ws wsConn
 
@@ -52,7 +50,7 @@ func (c *wsNetConn) Read(p []byte) (int, error) {
 				return 0, err
 			}
 			if mt != binaryMessage {
-				// Ignore non-binary frames (e.g. text pings used elsewhere).
+				// Skip non-binary frames.
 				continue
 			}
 			c.buf = data

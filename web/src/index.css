@@ -8,9 +8,8 @@
 @theme inline {
     --font-heading: var(--font-sans);
     --font-sans: 'Geist Variable', sans-serif;
-    /* Status roles. Reachability is the product's core fact, and it does not map onto
-       primary/destructive alone: "connected but advertising no endpoint" is a third
-       state that must not read as either fine or broken. */
+    /* Status roles. "Connected but advertising no endpoint" is a third state that must
+       read as neither fine nor broken. */
     --color-up: var(--up);
     --color-up-foreground: var(--up-foreground);
     --color-up-muted: var(--up-muted);
@@ -61,10 +60,8 @@
     --radius-2xl: calc(var(--radius) * 1.8);
     --radius-3xl: calc(var(--radius) * 2.2);
     --radius-4xl: calc(var(--radius) * 2.6);
-    /* reUI semantic roles. These extend the shadcn tokens with the state colours reUI's
-       Badge and Alert variants expect (success/info/warning/invert/focus). They are
-       aliased to the console's own status hues below, so the whole surface -- glyph
-       Status, reUI badges, reUI alerts -- speaks one colour language. */
+    /* reUI semantic roles (success/info/warning/invert/focus), aliased below to the
+       console's own status hues. */
     --color-invert-foreground: var(--invert-foreground);
     --color-invert: var(--invert);
     --color-focus-foreground: var(--focus-foreground);
@@ -104,9 +101,8 @@
     --chart-5: oklch(0.269 0 0);
     --radius: 0.625rem;
 
-    /* Ported from the console's previous palette, kept dark enough to pass contrast
-       against their own wash. Colour only ever agrees with a glyph shape; it never
-       carries the meaning alone. */
+    /* Dark enough to pass contrast against their own wash. Colour only agrees with a
+       glyph shape; it never carries the meaning alone. */
     --up: oklch(0.5 0.113 158.3);
     --up-foreground: oklch(0.985 0 0);
     --up-muted: oklch(0.962 0.024 158.3);
@@ -129,10 +125,8 @@
     --sidebar-border: oklch(0.922 0 0);
     --sidebar-ring: oklch(0.708 0 0);
 
-    /* reUI state hues aliased onto the console's status palette. success/warning/
-       destructive reuse the same up/warn/down that the glyph Status draws with, so a
-       reUI Badge and a glyph never disagree on what "healthy" is coloured. info and
-       focus add a blue the console lacked; invert is the high-contrast neutral chip. */
+    /* success/warning/destructive reuse the up/warn/down the glyph Status draws with.
+       info and focus add a blue; invert is the high-contrast neutral chip. */
     --success: var(--up);
     --success-foreground: var(--up);
     --warning: var(--warn);
@@ -171,8 +165,7 @@
     --chart-4: oklch(0.371 0 0);
     --chart-5: oklch(0.269 0 0);
 
-    /* Dark inverts the relationship: the tone becomes the light element on a dark
-       wash, so each is lifted for contrast rather than reused from light. */
+    /* In dark the tone is the light element on a dark wash, so each is lifted for contrast. */
     --up: oklch(0.792 0.155 160.5);
     --up-foreground: oklch(0.16 0.03 160.5);
     --up-muted: oklch(0.268 0.045 160.5);
@@ -195,8 +188,7 @@
     --sidebar-border: oklch(1 0 0 / 10%);
     --sidebar-ring: oklch(0.556 0 0);
 
-    /* Dark lifts each state hue the same way the glyph palette above does, so a reUI
-       -light Badge shows a bright tone on a dark tint rather than a muddy one. */
+    /* Lifted the same way as the glyph palette above. */
     --success: var(--up);
     --success-foreground: var(--up);
     --warning: var(--warn);
@@ -219,8 +211,7 @@
     }
   html {
     @apply font-sans;
-    /* Counts and ids sit in columns that must line up: a column of digits that
-       jitters between rows is a column you cannot scan. */
+    /* Counts and ids sit in columns that must line up. */
     font-variant-numeric: tabular-nums;
     }
 }

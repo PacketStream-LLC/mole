@@ -11,8 +11,7 @@ import (
 	"golang.org/x/oauth2"
 )
 
-// TestDiscoverUsesWellKnown verifies endpoints come from the issuer's discovery
-// document and that an issuer mismatch is rejected.
+// Endpoints come from the discovery document, and an issuer mismatch is rejected.
 func TestDiscoverUsesWellKnown(t *testing.T) {
 	var issuerURL string
 	mux := http.NewServeMux()
@@ -62,8 +61,6 @@ func TestDiscoverRejectsIssuerMismatch(t *testing.T) {
 	}
 }
 
-// TestStoreRoundTrip verifies the credentials store persists and reloads a token
-// and clears it.
 func TestStoreRoundTrip(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "creds.json")
 	store := NewStore(path)

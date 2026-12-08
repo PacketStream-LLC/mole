@@ -7,15 +7,15 @@ import (
 	"path/filepath"
 )
 
-// AgentState holds identity issued by the tower that an agent persists across
-// restarts. The same struct is used for both client and server agents.
+// AgentState is the identity the tower issued, persisted across restarts by clients
+// and servers alike.
 type AgentState struct {
 	// ID is the client_id or server_id issued by the tower at registration.
 	ID string `json:"id"`
 }
 
-// LoadState reads an AgentState from path. A missing file is not an error and
-// returns a zero-value state, signalling that the agent must register.
+// LoadState reads an AgentState from path. A missing file returns a zero state,
+// meaning the agent must register.
 func LoadState(path string) (AgentState, error) {
 	var st AgentState
 	if path == "" {
@@ -43,8 +43,8 @@ func SaveState(path string, st AgentState) error {
 	if err != nil {
 		return fmt.Errorf("marshal state: %w", err)
 	}
-	// The default path sits in the user's config directory, which does not exist on a
-	// machine that never ran `mole login` -- a daemon started with a token, say.
+	// The default path is in the user's config directory, which may not exist on a
+	// machine that never ran `mole login`.
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return fmt.Errorf("create state directory: %w", err)
 	}

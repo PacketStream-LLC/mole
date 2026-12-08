@@ -1,8 +1,7 @@
 #!/usr/bin/env bash
 # scripts/test - local reproduction of the mole CI pipeline.
 #
-# Mirrors .github/workflows/e2e.yml so you can run the same checks locally and
-# CI can share one source of truth. Subcommands:
+# Mirrors .github/workflows/e2e.yml. Subcommands:
 #
 #   go       go build, go vet, gofmt check and the in-process race test suite
 #   web      admin UI: regenerate API types, typecheck and build
@@ -30,11 +29,8 @@ DB_COMPOSE="deploy/test/docker-compose.db.yml"
 
 log() { printf '\n\033[1;34m==> %s\033[0m\n' "$*"; }
 
-# run_go reproduces the unit-e2e CI job build, vet,
-# gofmt and race tests.
-#
-# GOWORK=off is deliberate: these checks cover this module alone, whatever workspace
-# it is checked out in.
+# run_go is the unit-e2e CI job: build, vet, gofmt and race tests. GOWORK=off because
+# these checks cover this module alone, whatever workspace it is checked out in.
 run_go() {
   log "go build ./..."
   GOWORK=off go build ./...
@@ -55,9 +51,8 @@ run_go() {
 
 }
 
-# run_web checks the admin UI. API types are regenerated first so a drift between
-# the tower's OpenAPI document and the UI's expectations fails here rather than in a
-# browser.
+# run_web checks the admin UI. API types are regenerated first so drift from the tower's
+# OpenAPI document fails here.
 run_web() {
   if ! command -v npm >/dev/null 2>&1; then
     echo "SKIP: npm not found; admin UI not checked"
@@ -80,12 +75,8 @@ run_web() {
   (cd web && npm run build)
 }
 
-# run_ui checks the embedded-UI build line. The tower can serve the admin UI from its
-# own binary via -tags embedui, and that tag is what image builds use, so CI has to
-# compile it: an untested tag is a tag that breaks silently.
-#
-# It stages real assets first, because building against the committed placeholder would
-# only prove the code compiles, not that the assets are embedded and served.
+# run_ui checks the -tags embedui build, the one image builds use. It stages real assets
+# first: the committed placeholder would only prove the code compiles.
 run_ui() {
   if ! command -v npm >/dev/null 2>&1; then
     echo "SKIP: npm not found; embedded-UI line not checked"
@@ -123,13 +114,9 @@ run_compose() {
 run_e2e() { run_compose "${E2E_COMPOSE}" "tester"; }
 run_http() { run_compose "${HTTP_COMPOSE}" "http-tester"; }
 
-# run_db checks the schema against the server engines the tower supports. The
-# migration tests skip without a DSN, so this supplies one for each.
-#
-# CI provides the databases as service containers on their default ports; locally
-# there is nothing listening, so this starts the compose fixture and tears it down.
-# The DSNs differ only in port, since the fixture avoids the defaults deliberately to
-# not collide with a real local server.
+# run_db checks the schema against Postgres and MariaDB. The migration tests skip
+# without a DSN, so this starts the compose fixture when none is set. The fixture's
+# ports avoid the defaults so it cannot collide with a real local server.
 run_db() {
   # Already provided (CI service containers, or an operator pointing at their own).
   if [ -n "${MOLE_TEST_POSTGRES_DSN:-}" ] || [ -n "${MOLE_TEST_MYSQL_DSN:-}" ]; then

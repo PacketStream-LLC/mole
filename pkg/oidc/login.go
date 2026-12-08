@@ -17,32 +17,29 @@ import (
 	"golang.org/x/oauth2"
 )
 
-// Config describes the OAuth2 client used for login. ClientID and Issuer are
-// typically set at build time. Scopes default to a minimal OIDC set when empty.
+// Config describes the OAuth2 client used for login. Empty Scopes default to a
+// minimal OIDC set.
 type Config struct {
 	Issuer   string
 	ClientID string
 	Scopes   []string
 
-	// ClientSecret, when set, makes this a confidential client: the token
-	// endpoint is called with client authentication. Public clients leave it
-	// empty and rely on PKCE. A shipped binary must never carry one; it belongs
-	// only to a server that keeps it out of reach of end users.
+	// ClientSecret, when set, makes this a confidential client. A shipped binary must
+	// never carry one; it belongs only on a server.
 	ClientSecret string
 	AuthStyle    oauth2.AuthStyle
 
-	// HTTPClient optionally overrides the client used for discovery and token
-	// exchange. Nil uses a default client with a timeout.
+	// HTTPClient overrides the client used for discovery and token exchange. Nil uses a
+	// default with a timeout.
 	HTTPClient *http.Client
 
 	// CallbackPage renders the page the browser lands on when the loopback redirect
 	// returns, so a build can show its own. Nil shows a plain message.
 	CallbackPage func(CallbackResult) []byte
 
-	// Paste, when set, reads one line the user pastes while the browser flow waits,
-	// for when the browser runs on another machine and its redirect to this one's
-	// loopback never arrives: the user pastes the address it ended on, or the code.
-	// It must return once ctx ends. Nil waits for the redirect alone.
+	// Paste, when set, reads one line the user pastes while the browser flow waits: the
+	// address the browser ended on, or the code. It is for a browser on another machine,
+	// whose redirect to this loopback never arrives. It must return once ctx ends.
 	Paste func(ctx context.Context) (string, error)
 }
 
@@ -61,9 +58,8 @@ func (c Config) scopes() []string {
 	return []string{"openid", "profile", "offline_access"}
 }
 
-// Login runs an interactive OAuth2 login and returns the resulting token. When
-// device is true it uses the Device Authorization Grant (headless-friendly);
-// otherwise it uses the Authorization Code + PKCE loopback flow.
+// Login runs an interactive OAuth2 login: the Device Authorization Grant when device
+// is true, otherwise Authorization Code with PKCE on a loopback redirect.
 func (c Config) Login(ctx context.Context, device bool) (*oauth2.Token, error) {
 	if device {
 		return c.LoginDevice(ctx)
@@ -71,11 +67,8 @@ func (c Config) Login(ctx context.Context, device bool) (*oauth2.Token, error) {
 	return c.LoginBrowser(ctx)
 }
 
-// LoginBrowser runs the Authorization Code + PKCE flow using a loopback
-// redirect. It discovers endpoints from the issuer, opens the system browser to
-// the discovered authorization endpoint, captures the redirect on an ephemeral
-// localhost listener, and exchanges the code for a token at the discovered
-// token endpoint. It never contacts a hardcoded URL.
+// LoginBrowser runs the Authorization Code + PKCE flow: it opens the system browser,
+// captures the redirect on a loopback listener and exchanges the code.
 func (c Config) LoginBrowser(ctx context.Context) (*oauth2.Token, error) {
 	httpClient := httpClientWithTimeout(c.HTTPClient)
 	ctx = context.WithValue(ctx, oauth2.HTTPClient, httpClient)
@@ -88,8 +81,7 @@ func (c Config) LoginBrowser(ctx context.Context) (*oauth2.Token, error) {
 		return nil, fmt.Errorf("oidc: issuer does not support the authorization code flow")
 	}
 
-	// Loopback listener on an ephemeral port; the redirect URI is derived from
-	// the address the OS assigns.
+	// An ephemeral port; the redirect URI is derived from the address the OS assigns.
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		return nil, fmt.Errorf("oidc: open loopback listener: %w", err)
@@ -197,9 +189,8 @@ func (c Config) LoginBrowser(ctx context.Context) (*oauth2.Token, error) {
 	}
 }
 
-// LoginDevice runs the OAuth2 Device Authorization Grant, suitable for headless
-// hosts. It discovers the device and token endpoints from the issuer, prompts
-// the user with the verification URL and code, and polls until authorized.
+// LoginDevice runs the Device Authorization Grant, for headless hosts: it prints the
+// verification URL and code, then polls until authorized.
 func (c Config) LoginDevice(ctx context.Context) (*oauth2.Token, error) {
 	httpClient := httpClientWithTimeout(c.HTTPClient)
 	ctx = context.WithValue(ctx, oauth2.HTTPClient, httpClient)
@@ -287,8 +278,8 @@ func (c Config) writeCallbackPage(w http.ResponseWriter, ok bool, msg string) {
 	fmt.Fprintf(w, "<!doctype html><html><body style=\"font-family:sans-serif\"><p>%s</p></body></html>", html.EscapeString(msg))
 }
 
-// openBrowser attempts to open url in the system browser. A failure is
-// non-fatal; the URL is always printed so the user can open it manually.
+// openBrowser opens url in the system browser. Failure is non-fatal: the URL is
+// always printed.
 var openBrowser = func(url string) error {
 	var cmd string
 	var args []string

@@ -6,7 +6,7 @@ import (
 	"testing"
 )
 
-// addr is a net.Addr stand-in so cases can be written without binding a port.
+// addr is a net.Addr stand-in so cases need not bind a port.
 type addr string
 
 func (a addr) Network() string { return "tcp" }
@@ -32,10 +32,8 @@ func TestAdvertisedHostPortDerivesFromConcreteBind(t *testing.T) {
 	}
 }
 
-// A wildcard bind names no interface, and behind NAT or in a container the routable
-// address is not on any local interface, so it cannot be inferred. Substituting
-// loopback would advertise an address only this host can reach, failing for every
-// remote peer and only at data time -- so this must fail at startup instead.
+// A wildcard bind names no routable host, and advertising loopback would only
+// fail later for every remote peer.
 func TestAdvertisedHostPortWildcardWithoutPublicIPFails(t *testing.T) {
 	for _, bound := range []string{"0.0.0.0:7100", ":7100", "[::]:7100"} {
 		got, err := advertisedHostPort(addr(bound), ListenConfig{})
@@ -64,12 +62,9 @@ func TestAdvertisedHostPortWithPublicIP(t *testing.T) {
 			ListenConfig{PublicIP: "relay.example.com"}, "relay.example.com:7100"},
 		{"ipv6 literal", ":7100",
 			ListenConfig{PublicIP: "2001:db8::1"}, "[2001:db8::1]:7100"},
-		// A container binding a private address but reachable on a public one: the
-		// public value wins over a perfectly concrete bind.
+		// A container binds a private address but is reached on a public one.
 		{"overrides concrete bind", "172.17.0.3:7100",
 			ListenConfig{PublicIP: "203.0.113.9"}, "203.0.113.9:7100"},
-		// The port is never overridden: it always comes from the bind, so publishing on
-		// a different port means binding that port.
 		{"port always comes from the bind", "127.0.0.1:7100",
 			ListenConfig{PublicIP: "203.0.113.9"}, "203.0.113.9:7100"},
 	}
@@ -86,10 +81,7 @@ func TestAdvertisedHostPortWithPublicIP(t *testing.T) {
 	}
 }
 
-// PublicIP is a BARE host. A port, scheme or path here would be a caller trying to
-// supply a wire detail the transport already owns -- and for a path in particular
-// the dialing peer has no way to learn the override, so it would keep using the
-// transport's own and every connection would fail.
+// PublicIP is a bare host. A port, scheme or path belongs to the transport.
 func TestAdvertisedHostPortRejectsNonBareHost(t *testing.T) {
 	cases := []string{
 		"203.0.113.9:7100",
@@ -127,7 +119,7 @@ func TestValidateWebSocketAddress(t *testing.T) {
 	}
 }
 
-// An ephemeral bind (:0) must advertise the port the OS actually assigned.
+// An ephemeral bind (:0) must advertise the port the OS assigned.
 func TestAdvertisedHostPortResolvesEphemeralPort(t *testing.T) {
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {

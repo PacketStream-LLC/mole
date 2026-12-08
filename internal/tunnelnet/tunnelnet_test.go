@@ -11,8 +11,7 @@ import (
 	"github.com/PacketStream-LLC/mole/internal/transport"
 )
 
-// stubSignaler satisfies transport.Signaler so WebRTC will open. It never carries a
-// message; these tests only care about which listeners come up.
+// stubSignaler satisfies transport.Signaler so WebRTC will open. It carries no message.
 type stubSignaler struct{}
 
 func (stubSignaler) AgentID() string { return "agent-under-test" }
@@ -23,7 +22,6 @@ func (stubSignaler) Recv(string, string) (<-chan transport.SignalMessage, func()
 	return make(chan transport.SignalMessage), func() {}, nil
 }
 
-// openedTransports indexes the advertised endpoints by transport name.
 func openedTransports(t *testing.T, cfg Config) map[string]string {
 	t.Helper()
 	lns, err := Open(cfg)
@@ -39,8 +37,7 @@ func openedTransports(t *testing.T, cfg Config) map[string]string {
 	return out
 }
 
-// Configuring a transport is what enables it, so each listen address opens exactly
-// one transport and nothing else.
+// Each listen address opens its own transport and nothing else.
 func TestListenAddressEnablesItsTransport(t *testing.T) {
 	cases := []struct {
 		name string
@@ -72,8 +69,7 @@ func TestListenAddressEnablesItsTransport(t *testing.T) {
 	}
 }
 
-// An agent that configures nothing listens on nothing. That is not an error: a pure
-// consumer only dials, and dialing needs no local port.
+// A pure consumer only dials, so configuring no listener is not an error.
 func TestNoListenersIsValidForAConsumer(t *testing.T) {
 	lns, err := Open(Config{})
 	if err != nil {
@@ -90,9 +86,8 @@ func TestNoListenersIsValidForAConsumer(t *testing.T) {
 	}
 }
 
-// WebRTC needs signaling to be reachable at all, so without a signaler it cannot open.
-// With nothing else configured that leaves no listeners, which is a startup error --
-// the agent asked to be reachable and is not.
+// Without a signaler WebRTC cannot open. With nothing else configured that leaves no
+// listeners, which is a startup error.
 func TestWebRTCWithoutSignalerFails(t *testing.T) {
 	if lns, err := Open(Config{WebRTCClients: true, WebRTCPeers: true}); err == nil {
 		lns.Close()
@@ -100,8 +95,7 @@ func TestWebRTCWithoutSignalerFails(t *testing.T) {
 	}
 }
 
-// A wildcard bind names no interface and cannot be discovered from inside the process,
-// so it must be refused rather than advertised as loopback.
+// A wildcard bind names no interface, so it is refused and not advertised as loopback.
 func TestWildcardWithoutPublicIPFails(t *testing.T) {
 	if lns, err := Open(Config{WSListen: "0.0.0.0:0"}); err == nil {
 		lns.Close()
@@ -180,8 +174,7 @@ func TestOpenDoesNotWarnForWSS(t *testing.T) {
 	}
 }
 
-// One transport failing must not take down the others: offering fewer transports
-// still works, whereas refusing to start does not.
+// One transport failing must not take down the others.
 func TestOneFailureDoesNotBlockOthers(t *testing.T) {
 	got := openedTransports(t, Config{
 		WSListen: "127.0.0.1:0",

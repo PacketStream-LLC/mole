@@ -26,12 +26,8 @@ import { TunnelDialog } from "./TunnelDialog";
 type Filter = "all" | Reach;
 
 /**
- * TunnelsPage lists tunnels with their DERIVED reachability rather than the raw record.
- *
- * The tower stores a tunnel as a name, a mode and a client id; it publishes no health.
- * Showing those three fields as-is left the operator to look up the client id in a
- * different table to learn whether the tunnel worked. This page does that join and
- * shows the outcome, with the blocking reason on the row that has one.
+ * TunnelsPage lists tunnels with their derived reachability and blocking reason; the
+ * tower publishes no health.
  */
 export function TunnelsPage() {
   const [query, setQuery] = useState("");
@@ -41,8 +37,7 @@ export function TunnelsPage() {
   const [form, setForm] = useState<string | "new" | null>(null);
 
   const tunnels = useTunnels(query);
-  // Unfiltered on purpose: a tunnel's health depends on its own client, which the
-  // operator's text filter should not be able to hide.
+  // Unfiltered: a tunnel's health depends on its client, which the text filter must not hide.
   const clients = useClients();
   const servers = useServers();
   const del = useDeleteTunnel();
@@ -51,8 +46,7 @@ export function TunnelsPage() {
   // The target is not in the list response, so editing reads the tunnel's config.
   const editing = useTunnelConfig(form !== null && form !== "new" ? form : null);
 
-  // Until clients and servers land, the join cannot attribute a cause; passing that
-  // through keeps a first paint from blaming the wrong hop.
+  // Until clients and servers land, the join cannot attribute a cause.
   const joined = !clients.isPending && !servers.isPending;
 
   const health = useMemo(
@@ -102,8 +96,8 @@ export function TunnelsPage() {
             </Badge>
           </span>
           <span className="text-muted-foreground font-mono text-xs">{h.tunnel.id}</span>
-          {/* The reason follows the name on a narrow viewport, where its own column
-              cannot fit. Hidden on wide screens, which show the Blocking column. */}
+          {/* On a narrow viewport the reason follows the name; wide screens show the
+              Blocking column. */}
           {h.reason && (
             <span className="text-muted-foreground mt-0.5 text-sm md:hidden">
               {h.reason}
@@ -119,9 +113,7 @@ export function TunnelsPage() {
       render: (h) => <ReachStatus health={h} />,
     },
     {
-      // A full sentence is too wide to keep as its own column on a phone, but it is
-      // also the answer this page exists to give -- so it is not dropped, it moves
-      // into the tunnel cell above. Here it is the wide-screen view.
+      // Wide screens only; on a phone the reason moves into the tunnel cell above.
       key: "why",
       header: "Blocking",
       optional: true,
@@ -145,9 +137,7 @@ export function TunnelsPage() {
       optional: true,
       render: (h) => (
         <div className="flex flex-col gap-0.5">
-          {/* Only linked when the client is visible to this caller. An `unknown` row's
-              client is absent from the list, so the detail page would only be able to
-              repeat that it cannot be seen. */}
+          {/* Linked only when the client is visible to this caller. */}
           {h.client ? (
             <Link
               to={`/clients/${h.client.id}`}
@@ -213,8 +203,8 @@ export function TunnelsPage() {
         }}
       />
 
-      {/* The target is not in the list response, so the dialog opens on the click and
-          shows its own loading state rather than waiting to appear. */}
+      {/* The target is not in the list response, so the dialog opens at once and shows
+          its own loading state. */}
       <TunnelDialog
         open={form !== null && form !== "new"}
         clients={clients.data?.clients ?? []}
@@ -263,8 +253,7 @@ export function TunnelsPage() {
         />
       </Filters>
 
-      {/* The tower never exposes a tunnel's client-local target, so it is absent
-          here by design rather than omitted for space. */}
+      {/* The tower never exposes a tunnel's client-local target, so it has no column. */}
       <DataTable
         columns={columns}
         rows={rows}

@@ -6,9 +6,7 @@ import (
 	"testing"
 )
 
-// TestParseSelectsEngine pins the DSN-to-engine mapping, including that a bare path
-// stays SQLite -- every existing deployment passes one, so this is a compatibility
-// guarantee, not a preference.
+// A bare path must stay SQLite: existing deployments pass one.
 func TestParseSelectsEngine(t *testing.T) {
 	t.Parallel()
 	cases := []struct {
@@ -22,8 +20,7 @@ func TestParseSelectsEngine(t *testing.T) {
 		{"in-memory", ":memory:", SQLite, ":memory:"},
 		{"sqlite scheme stripped", "sqlite:///data/t.db", SQLite, "/data/t.db"},
 		{"sqlite3 scheme stripped", "sqlite3:///data/t.db", SQLite, "/data/t.db"},
-		// file: keeps its prefix: that prefix is what makes SQLite parse the query
-		// string, so stripping it would silently drop options like ?cache=shared.
+		// Stripping the file: prefix would drop options like ?cache=shared.
 		{"file URI preserved", "file:/data/t.db?cache=shared", SQLite, "file:/data/t.db?cache=shared"},
 		{"postgres", "postgres://u:p@db:5432/mole", Postgres, "postgres://u:p@db:5432/mole"},
 		{"postgresql normalized", "postgresql://u:p@db/mole", Postgres, "postgres://u:p@db/mole"},
@@ -75,9 +72,7 @@ func TestSQLiteDSNKeepsExplicitParams(t *testing.T) {
 	}
 }
 
-// TestParseRejectsBadDSN pins that an unusable DSN fails at startup with a message
-// naming the supported schemes, rather than being passed to a driver that reports
-// something less actionable.
+// An unusable DSN fails in Parse with a message naming the supported schemes.
 func TestParseRejectsBadDSN(t *testing.T) {
 	t.Parallel()
 	for _, dsn := range []string{"", "   ", "mongodb://db/mole", "mysql://user@host"} {
@@ -87,9 +82,7 @@ func TestParseRejectsBadDSN(t *testing.T) {
 	}
 }
 
-// TestMySQLDSNConversion pins the URL-to-Go-DSN translation, whose parameters are
-// correctness requirements rather than tuning: without parseTime every timestamp
-// column fails to scan.
+// Without parseTime every timestamp column fails to scan.
 func TestMySQLDSNConversion(t *testing.T) {
 	t.Parallel()
 	engine, got, err := Parse("mysql://mole:secret@mariadb:3306/moledb")
@@ -111,8 +104,7 @@ func TestMySQLDSNConversion(t *testing.T) {
 	}
 }
 
-// TestMySQLDSNDefaultsAndOverrides pins that the port is defaulted and that an
-// explicitly supplied parameter is not overwritten by ours.
+// The port is defaulted, and a parameter the caller supplied is not overwritten.
 func TestMySQLDSNDefaultsAndOverrides(t *testing.T) {
 	t.Parallel()
 
@@ -137,8 +129,7 @@ func TestMySQLDSNDefaultsAndOverrides(t *testing.T) {
 	if !strings.Contains(got, "charset=latin1") {
 		t.Errorf("DSN %q overrode an explicit charset", got)
 	}
-	// parseTime is still required for timestamps to scan, so it is filled in even
-	// when other parameters were given.
+	// parseTime is filled in even when other parameters were given.
 	if !strings.Contains(got, "parseTime=true") {
 		t.Errorf("DSN %q dropped parseTime", got)
 	}

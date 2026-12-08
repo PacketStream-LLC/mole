@@ -1,14 +1,7 @@
 package e2e
 
-// Client identity.
-//
-// The TOWER allocates a client id. A client presents one the tower issued earlier, or
-// presents none and is issued one now; an id it was never issued is refused.
-//
-// That matters because the id is what tunnel configuration is keyed to. If a client could
-// assert an id, it could claim one belonging to another owner and be handed that client's
-// assignment -- targets included -- and a typo in a state file would silently create a
-// phantom client rather than reporting a mistake.
+// Client identity: the tower allocates client ids, and refuses one it never issued.
+// Tunnel configuration is keyed to the id, so a client must not be able to assert one.
 
 import (
 	"context"
@@ -50,9 +43,6 @@ func TestTowerAllocatesTheClientID(t *testing.T) {
 }
 
 // An id the tower never issued is refused, not created.
-//
-// Accepting it would make the id self-asserted, which is the whole hole: a client would
-// decide its own identity, and identity is what the assignment is keyed to.
 func TestClientCannotInventItsOwnID(t *testing.T) {
 	t.Parallel()
 	const token = "test-token"
@@ -72,8 +62,7 @@ func TestClientCannotInventItsOwnID(t *testing.T) {
 		t.Fatalf("want a 404 for an unknown id, got: %v", err)
 	}
 
-	// And no row was created for it, so a mistyped state file cannot leave a phantom
-	// client behind for an operator to puzzle over.
+	// No row was created for it either.
 	list, status := apiGet[protocol.ListClientsResponse](t, ctx, towerURL, token, "/v1/clients")
 	if status != http.StatusOK {
 		t.Fatalf("GET /v1/clients: status %d", status)
@@ -85,10 +74,8 @@ func TestClientCannotInventItsOwnID(t *testing.T) {
 	}
 }
 
-// One owner cannot register as another owner's client.
-//
-// This is the consequence that matters: the assignment carries TARGETS, so claiming
-// another owner's client id would disclose where their services live.
+// One owner cannot register as another owner's client. The assignment carries targets, so
+// that would disclose where their services live.
 func TestClientIDCannotBeClaimedAcrossOwners(t *testing.T) {
 	t.Parallel()
 	echoAddr := startEchoServer(t)
@@ -104,7 +91,7 @@ func TestClientIDCannotBeClaimedAcrossOwners(t *testing.T) {
 	if err != nil {
 		t.Fatalf("register owner A's client: %v", err)
 	}
-	// Owner A's tunnel, with the target that must not leak, defined on the tower.
+	// Owner A's tunnel, with the target that must not leak.
 	if _, err := restA.CreateTunnel(ctx, protocol.CreateTunnelRequest{
 		ClientID: a.ID,
 		Name:     "secret",
@@ -128,11 +115,8 @@ func TestClientIDCannotBeClaimedAcrossOwners(t *testing.T) {
 	}
 }
 
-// A client whose identity was deleted recovers by being issued a new one.
-//
-// The tower allocates ids, so presenting a rejected one forever is not a recovery. The
-// old client's tunnels are NOT inherited: an operator deleted that client, and silently
-// adopting its assignment would be worse than losing it.
+// A client whose identity was deleted is issued a new one. It does not inherit the old
+// client's tunnels.
 func TestClientRecoversFromADeletedIdentity(t *testing.T) {
 	t.Parallel()
 	const token = "test-token"
@@ -151,13 +135,11 @@ func TestClientRecoversFromADeletedIdentity(t *testing.T) {
 	runClientOnce(t, ctx, cfg)
 	oldID := clientIDFromState(t, stateFile)
 
-	// The operator deletes it.
 	if got := apiDelete(t, ctx, towerURL, token, "/v1/clients/"+oldID); got != http.StatusNoContent {
 		t.Fatalf("delete client: status %d, want 204", got)
 	}
 
-	// The client still has the old id on disk. Registering must succeed with a NEW one
-	// rather than failing forever on a rejected id.
+	// The client still has the old id on disk.
 	runClientOnce(t, ctx, cfg)
 	newID := clientIDFromState(t, stateFile)
 	if newID == "" {

@@ -12,8 +12,8 @@ import (
 	"github.com/PacketStream-LLC/mole/pkg/tower"
 )
 
-// TestOwnershipIsolation verifies that a client cannot see or dial a tunnel
-// owned by a different owner, while the owning client can.
+// TestOwnershipIsolation checks that a client cannot see or dial a tunnel owned by a
+// different owner, while the owning client can.
 func TestOwnershipIsolation(t *testing.T) {
 	t.Parallel()
 	const tokenA, tokenB = "owner-a-token", "owner-b-token"
@@ -28,14 +28,11 @@ func TestOwnershipIsolation(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
-	// A server carries the bytes. Ownership isolation is enforced by the tower's broker,
-	// not by which server an exporter happens to attach to, so one server serves both
-	// owners here and owner B is still denied below.
+	// One server serves both owners: isolation is enforced by the tower's broker.
 	startServerAgent(t, ctx, towerURL, serverAdminToken, "server")
-	// Owner A exports the echo tunnel.
+
 	startExporter(t, ctx, towerURL, tokenA, "exporter-a", echoAddr, "")
 
-	// Owner A consumer can see and dial it.
 	consumerA := connectSDK(t, ctx, molesdk.Options{
 		TowerURL: towerURL, Token: tokenA,
 		StateFile: filepath.Join(t.TempDir(), "consumer-a.json"),
@@ -47,7 +44,7 @@ func TestOwnershipIsolation(t *testing.T) {
 	defer connA.Close()
 	roundTrip(t, connA, []byte("hello from A"))
 
-	// Owner B consumer must NOT see the tunnel.
+	// Owner B must not see the tunnel.
 	consumerB := connectSDK(t, ctx, molesdk.Options{
 		TowerURL: towerURL, Token: tokenB,
 		StateFile: filepath.Join(t.TempDir(), "consumer-b.json"),
@@ -64,7 +61,7 @@ func TestOwnershipIsolation(t *testing.T) {
 		}
 	}
 
-	// Owner B dialing owner A's tunnel id directly must be DENIED by the broker.
+	// Owner B dialing owner A's tunnel id directly must be denied by the broker.
 	if _, err := consumerB.Dial(ctx, tunnelID); err == nil {
 		t.Fatalf("owner B Dial of owner A's tunnel should be denied")
 	} else if !strings.Contains(err.Error(), "broker denied") {
@@ -72,11 +69,9 @@ func TestOwnershipIsolation(t *testing.T) {
 	}
 }
 
-// TestServerReach verifies a server registered with an ADMIN credential reaches ALL
-// tunnels across owners: it lists a tunnel owned by someone else and can dial it.
-//
-// Reach comes from the credential, not from the role. That is the whole point of the
-// pairing with TestServerRegistrationRequiresAdmin below.
+// TestServerReach checks that a server registered with an admin credential lists and
+// dials another owner's tunnel. The reach comes from the credential, not the role; see
+// TestServerRegistrationRequiresAdmin.
 func TestServerReach(t *testing.T) {
 	t.Parallel()
 	const tokenA = "owner-a-token"
@@ -93,8 +88,8 @@ func TestServerReach(t *testing.T) {
 	startServerAgent(t, ctx, towerURL, serverAdminToken, "server")
 	startExporter(t, ctx, towerURL, tokenA, "exporter-a", echoAddr, "")
 
-	// Register a server-role consumer under the admin credential, in a different
-	// owner from the exporter.
+	// A server-role consumer under the admin credential, in a different owner from the
+	// exporter.
 	server := connectSDK(t, ctx, molesdk.Options{
 		TowerURL: towerURL, Token: serverAdminToken,
 		StateFile: filepath.Join(t.TempDir(), "server.json"),
@@ -108,9 +103,8 @@ func TestServerReach(t *testing.T) {
 	roundTrip(t, conn, []byte("hello via server"))
 }
 
-// TestServerRegistrationRequiresAdmin pins the fix for a privilege escalation: an
-// ordinary tenant could register a server and thereby read every other owner's
-// tunnels. Registering one now requires admin.
+// TestServerRegistrationRequiresAdmin checks that an ordinary tenant cannot register a
+// server, which would let it read every other owner's tunnels.
 func TestServerRegistrationRequiresAdmin(t *testing.T) {
 	t.Parallel()
 	const tokenA = "owner-a-token"
@@ -135,8 +129,7 @@ func TestServerRegistrationRequiresAdmin(t *testing.T) {
 		t.Fatalf("expected 403 for a non-admin server registration, got: %v", err)
 	}
 
-	// The same call with an admin credential succeeds, so the gate is admin and not
-	// something incidental.
+	// The same call with an admin credential succeeds, so the gate is admin.
 	admin, err := molesdk.Connect(ctx, molesdk.Options{
 		TowerURL: towerURL, Token: serverAdminToken,
 		StateFile: filepath.Join(t.TempDir(), "admin-server.json"),
@@ -148,9 +141,8 @@ func TestServerRegistrationRequiresAdmin(t *testing.T) {
 	_ = admin.Close()
 }
 
-// TestServerRoleDoesNotGrantCrossOwnerReach pins the other half of the escalation:
-// even once a server identity exists, a non-admin agent using it must not reach
-// another owner's tunnels.
+// TestServerRoleDoesNotGrantCrossOwnerReach checks that a non-admin agent using an
+// existing server identity does not reach another owner's tunnels.
 func TestServerRoleDoesNotGrantCrossOwnerReach(t *testing.T) {
 	t.Parallel()
 	const tokenA, tokenB = "owner-a-token", "owner-b-token"
@@ -176,8 +168,7 @@ func TestServerRoleDoesNotGrantCrossOwnerReach(t *testing.T) {
 	defer admin.Close()
 	tunnelID := waitForTunnel(t, ctx, admin, "echo")
 
-	// Owner B, as a CLIENT, cannot see or dial it. A client role was never the
-	// problem; this is the baseline the server role must now match.
+	// Owner B, as a client, cannot see or dial it.
 	consumerB := connectSDK(t, ctx, molesdk.Options{
 		TowerURL: towerURL, Token: tokenB,
 		StateFile: filepath.Join(t.TempDir(), "consumer-b.json"),
@@ -191,9 +182,8 @@ func TestServerRoleDoesNotGrantCrossOwnerReach(t *testing.T) {
 	}
 }
 
-// TestGetTunnelByID verifies the /v1/tunnels/{id} endpoint: the owning caller
-// can read their tunnel, another owner gets 404 (indistinguishable from not
-// found), and an admin principal can read any tunnel across owners.
+// TestGetTunnelByID checks /v1/tunnels/{id}: the owner can read its tunnel, another owner
+// gets 404, and an admin can read any tunnel.
 func TestGetTunnelByID(t *testing.T) {
 	t.Parallel()
 	const tokenA, tokenB, tokenAdmin = "owner-a-token", "owner-b-token", "admin-token"
@@ -217,7 +207,6 @@ func TestGetTunnelByID(t *testing.T) {
 	defer consumerA.Close()
 	tunnelID := waitForTunnel(t, ctx, consumerA, "echo")
 
-	// Owner A can read its own tunnel by id.
 	got, err := consumerA.GetTunnel(ctx, tunnelID)
 	if err != nil {
 		t.Fatalf("owner A GetTunnel: %v", err)
@@ -226,7 +215,7 @@ func TestGetTunnelByID(t *testing.T) {
 		t.Fatalf("owner A GetTunnel = %+v, want id=%s name=echo", got, tunnelID)
 	}
 
-	// Owner B must NOT be able to read owner A's tunnel (404).
+	// Owner B gets 404 for owner A's tunnel.
 	consumerB := connectSDK(t, ctx, molesdk.Options{
 		TowerURL: towerURL, Token: tokenB,
 		StateFile: filepath.Join(t.TempDir(), "consumer-b.json"),
@@ -238,7 +227,6 @@ func TestGetTunnelByID(t *testing.T) {
 		t.Fatalf("expected 404 for owner B, got: %v", err)
 	}
 
-	// An admin principal can read any tunnel across owners.
 	admin := connectSDK(t, ctx, molesdk.Options{
 		TowerURL: towerURL, Token: tokenAdmin,
 		StateFile: filepath.Join(t.TempDir(), "admin.json"),
@@ -252,7 +240,6 @@ func TestGetTunnelByID(t *testing.T) {
 		t.Fatalf("admin GetTunnel = %+v, want id=%s", adminGot, tunnelID)
 	}
 
-	// The admin also lists tunnels across all owners.
 	adminList, err := admin.ListTunnels(ctx, "")
 	if err != nil {
 		t.Fatalf("admin ListTunnels: %v", err)

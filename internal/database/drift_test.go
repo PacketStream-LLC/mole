@@ -1,6 +1,5 @@
-// This file is in package database_test rather than database so it can import
-// pkg/auth/local, which depends on this package: an internal test file importing it
-// would be an import cycle.
+// This file is in package database_test so it can import pkg/auth/local, which depends
+// on package database.
 package database_test
 
 import (
@@ -15,8 +14,7 @@ import (
 )
 
 // Local copies of the auth provider's tables, mirroring the ones the migration tests
-// use. Those tests cannot import pkg/auth/local either, so they declare their own; this
-// file exists to prove both copies still match the real thing.
+// declare. This file checks that the copies still match the originals.
 type token struct {
 	ID      uint   `gorm:"primaryKey"`
 	Value   string `gorm:"uniqueIndex;size:191"`
@@ -39,15 +37,8 @@ type session struct {
 	UserID    string `gorm:"index;size:64"`
 }
 
-// TestAuthTableCopiesMatchOriginals pins the redeclared auth tables against the real
-// ones.
-//
-// The copies exist only to dodge an import cycle, which makes them a maintenance
-// hazard: a field added to the real table would leave the migration tests quietly
-// exercising a stale schema and reporting success. This turns that into a failure.
-//
-// Timestamp fields are excluded because the copies deliberately omit them; what
-// matters is that no other column has appeared, vanished, or changed type.
+// A field added to the real auth tables would otherwise leave the migration tests
+// exercising a stale schema. Timestamp fields are excluded because the copies omit them.
 func TestAuthTableCopiesMatchOriginals(t *testing.T) {
 	t.Parallel()
 	cases := []struct {
@@ -70,8 +61,7 @@ func TestAuthTableCopiesMatchOriginals(t *testing.T) {
 	}
 }
 
-// columnsOf renders a model's columns, types and sizes as one comparable string, so a
-// changed size or a new field shows up as a difference rather than needing an eyeball.
+// columnsOf renders a model's columns, types and sizes as one comparable string.
 func columnsOf(t *testing.T, model any) string {
 	t.Helper()
 	s, err := schema.Parse(model, &sync.Map{}, schema.NamingStrategy{})

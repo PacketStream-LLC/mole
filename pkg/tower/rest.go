@@ -17,7 +17,6 @@ import (
 	"gorm.io/gorm"
 )
 
-// registerRoutes wires the huma REST operations onto the API.
 func (s *Server) registerRoutes(api huma.API) {
 	huma.Register(api, huma.Operation{
 		OperationID: "register-client",
@@ -76,34 +75,24 @@ func (s *Server) handleRegisterClient(ctx context.Context, in *registerClientInp
 		return nil, huma.Error403Forbidden("select an owner scope before registering a client")
 	}
 
-	// The TOWER allocates a client id. A client either presents one the tower issued
-	// earlier, or presents none and is issued one now.
-	//
-	// An id it was never issued is refused rather than created. Accepting one would make
-	// the id self-asserted: a client could claim an id belonging to another owner and be
-	// handed that client's tunnel assignment, targets included. It also turns a typo in a
-	// state file into a silently-created phantom client, which reads as "my tunnels
-	// disappeared" rather than as the mistake it is.
+	// The tower allocates client ids. An id it never issued is refused: a self-asserted
+	// id would let a client claim another owner's assignment, targets included.
 	clientID := strings.TrimSpace(in.Body.ID)
 	newClient := clientID == ""
 	if in.Body.Ephemeral && clientID != "" {
 		return nil, huma.Error400BadRequest("an ephemeral client cannot request an explicit id")
 	}
-	// name is what the client is listed as: what it reports, unless someone renamed
-	// it, in which case the rename stands until it is dropped.
+	// A rename stands over the name the client reports.
 	name := in.Body.Name
 	var existing model.Client
 	if clientID == "" {
 		clientID = id.NewClientID()
 	} else {
-		// The row must EXIST. authorizeMutation alone is not enough: it lets an admin
-		// through without looking, which for a create-or-update endpoint would mean an
-		// admin credential could still conjure a row at an id of its choosing.
+		// authorizeMutation passes an admin without looking, so existence is checked here:
+		// no credential may create a row at an id of its choosing.
 		if err := s.db.WithContext(ctx).Where("id = ?", clientID).First(&existing).Error; err != nil {
 			return nil, huma.Error404NotFound("no such client")
 		}
-		// 404, not 403, for one the caller may not touch: whether a client id exists is
-		// itself information, and this matches every other resource lookup.
 		if err := s.authorizeMutation(ctx, p, ownership.KindClient, clientID); err != nil {
 			return nil, err
 		}
@@ -114,9 +103,8 @@ func (s *Server) handleRegisterClient(ctx context.Context, in *registerClientInp
 			name = existing.Name
 		}
 	}
-	// Only a NEW client counts against the owner's limit. Re-registration happens on
-	// every reconnect and must keep working for a client the owner already holds,
-	// even after the limit was lowered beneath the current count.
+	// Only a new client counts against the owner's limit. Re-registration happens on
+	// every reconnect and must keep working after the limit is lowered.
 	if newClient {
 		if err := s.checkCreateLimit(ctx, p, p.OwnerID, ownership.KindClient); err != nil {
 			return nil, err
@@ -130,11 +118,8 @@ func (s *Server) handleRegisterClient(ctx context.Context, in *registerClientInp
 		out.Lease = &lease
 	}
 
-	// The tower owns resource DATA (targets, modes, server wiring); the ownership
-	// store owns the resource -> owner RELATION. Both must land together, so the
-	// client row is written first and the store is only told about it once that
-	// write succeeds. A store failure afterwards is reported to the caller, which
-	// retries registration (it is idempotent).
+	// The client row is written first and the ownership store told once that succeeds.
+	// A store failure is returned and the caller retries; registration is idempotent.
 	clientRes := ownership.Resource{
 		Kind:    ownership.KindClient,
 		ID:      clientID,
@@ -164,18 +149,11 @@ func (s *Server) handleRegisterClient(ctx context.Context, in *registerClientInp
 			return err
 		}
 
-		// Registering WRITES NO TUNNEL. Not a create, not an update, not a delete.
-		//
-		// The tower's rows are the only authority on which tunnels exist and where
-		// they point, so a registering client has nothing to contribute: it is
-		// provisioned, and a target an operator set in the console must not be
-		// undone by a client restarting with a stale config.
-		//
-		// Tunnels are written through the management endpoints only -- POST, PATCH and
-		// DELETE /v1/tunnels -- which is what the console and `mole tunnel add` call.
+		// Registering writes no tunnel. The tower's rows are the authority, so a client
+		// restarting with a stale config cannot undo a target set in the console. Tunnels
+		// are written only through POST, PATCH and DELETE /v1/tunnels.
 
-		// Answer with everything the tower holds for this client, which is what makes
-		// registration the moment a client learns its assignment.
+		// Registration is when a client learns its assignment.
 		assigned, err := s.assignmentFor(ctx, tx, clientID)
 		if err != nil {
 			return err
@@ -187,8 +165,7 @@ func (s *Server) handleRegisterClient(ctx context.Context, in *registerClientInp
 		return nil, huma.Error500InternalServerError("persist client", err)
 	}
 
-	// Only the client itself is registered: nothing else was created, and nothing was
-	// removed, so no tunnel gains or loses an ownership record here.
+	// No tunnel gains or loses an ownership record here.
 	if err := s.recordOwnership(ctx, p, nil, []ownership.Resource{clientRes}); err != nil {
 		return nil, huma.Error500InternalServerError("record ownership", err)
 	}
@@ -202,13 +179,9 @@ func (s *Server) handleRegisterClient(ctx context.Context, in *registerClientInp
 	return &registerClientOutput{Body: out}, nil
 }
 
-// recordOwnership withdraws the ownership records for replaced resources and
-// registers the newly created ones.
-//
-// An ownerless principal (an admin/service caller with no owner id) has nothing to
-// record: there is no owner to attribute the resources to, and the store must
-// reject an empty owner so unowned resources cannot be matched by another
-// ownerless principal. Such resources stay reachable only via the admin bypass.
+// recordOwnership withdraws the records of replaced resources and registers the new
+// ones. A principal with no owner id records nothing: the store rejects an empty
+// owner, and such resources stay reachable only by admins.
 func (s *Server) recordOwnership(ctx context.Context, p auth.Principal, stale []string, resources []ownership.Resource) error {
 	if err := s.own.Unregister(ctx, ownership.KindTunnel, stale...); err != nil {
 		return err
@@ -234,18 +207,17 @@ type registerServerOutput struct {
 	Body protocol.RegisterServerResponse
 }
 
-// handleRegisterServer registers a server. It requires ADMIN: a server carries other
-// owners' tunnels, so a tenant able to register one could grant itself reach over
-// everyone else. Mint a token per server with `mole-server tokens add --admin`.
+// handleRegisterServer requires an admin: a server carries other owners' tunnels, so
+// a tenant able to register one could grant itself reach over everyone. Mint a token
+// per server with `mole-server tokens add --admin`.
 func (s *Server) handleRegisterServer(ctx context.Context, in *registerServerInput) (*registerServerOutput, error) {
 	p := principalFromContext(ctx)
 	if !p.Admin {
 		return nil, huma.Error403Forbidden("registering a server requires an admin credential")
 	}
 	serverID := strings.TrimSpace(in.Body.ID)
-	// A server belongs to no owner. It carries every owner's tunnels, and an owner
-	// taken from the registering admin's scope would hand that scope's members a claim
-	// on shared infrastructure.
+	// A server belongs to no owner: one taken from the registering admin's scope would
+	// give that scope's members a claim on shared infrastructure.
 	srv := model.Server{ID: serverID, Name: in.Body.Name}
 	if serverID == "" {
 		srv.ID = id.NewServerID()
@@ -288,28 +260,16 @@ type discoverServersOutput struct {
 	Body protocol.DiscoverServersResponse
 }
 
-// handleDiscoverServers reports the connected servers, with the endpoints to dial.
-//
-// It is readable by ANY authenticated agent, unlike the owner-scoped /v1/servers. An
-// exporting client cannot be reached at an address, so it must dial a server and hold
-// that session open -- and it can only do that if it is allowed to discover one. Servers
-// are normally owned by the deployment operator rather than by the client's owner, so
-// owner-scoping this would leave every client unable to export.
-//
-// It discloses only ids and dialable addresses: the deployment's public ingress, which
-// is not a secret. Attaching still proves nothing by itself -- a consumer is authorized
-// by the tower-issued ticket, not by having reached the server.
-//
-// Servers are listed least loaded first, counting clients already being moved onto a
-// server, so a client that takes the first one spreads the fleet rather than piling
-// onto whichever server happened to be listed first.
+// handleDiscoverServers lists the connected servers with the endpoints to dial. Any
+// authenticated agent may read it: an exporting client must find a server to attach
+// to, and servers usually belong to the operator, not the client's owner. Servers
+// are listed least loaded first, so clients taking the first one spread out.
 func (s *Server) handleDiscoverServers(ctx context.Context, _ *struct{}) (*discoverServersOutput, error) {
 	out := protocol.DiscoverServersResponse{}
 	servers := s.hub.ingressServers()
 	byLoad(servers, s.serverLoads(servers))
 	for _, conn := range servers {
-		// Discovery is how a client finds a server to attach to, so it lists only
-		// what a client may use, and leaves out a server it could not reach at all.
+		// A server with no endpoint a client may use is left out.
 		endpoints := conn.endpointsFor(protocol.RoleClient)
 		if len(endpoints) == 0 {
 			continue
@@ -339,7 +299,7 @@ func (s *Server) handleListTunnels(ctx context.Context, in *listTunnelsInput) (*
 
 	var tunnels []model.Tunnel
 	if s.hasGlobalReach(ctx, p) {
-		// Admins and servers reach ALL tunnels across every owner.
+		// Admins reach tunnels across every owner.
 		q := s.db.Model(&model.Tunnel{})
 		if in.Query != "" {
 			q = q.Where("name LIKE ?", "%"+in.Query+"%")
@@ -389,11 +349,10 @@ func (s *Server) handleGetTunnel(ctx context.Context, in *getTunnelInput) (*getT
 
 	var tunnel model.Tunnel
 	if err := s.db.Where("id = ?", in.ID).First(&tunnel).Error; err != nil {
-		// Do not distinguish "not found" from "not reachable" for non-admins.
+		// The same answer as for a tunnel the caller may not reach.
 		return nil, huma.Error404NotFound("tunnel not found")
 	}
 
-	// Admins can read any tunnel; other callers are limited to their readable owners.
 	if !s.hasGlobalReach(ctx, p) {
 		readable, err := s.resourceReadableBy(ctx, p, ownership.KindTunnel, tunnel.ID)
 		if err != nil || !readable {
@@ -409,17 +368,16 @@ func (s *Server) handleGetTunnel(ctx context.Context, in *getTunnelInput) (*getT
 	}}, nil
 }
 
-// hasGlobalReach reports whether the principal may read/reach resources across all
-// owners. Only an admin does; owning a registered server deliberately does not, since
-// that would let any tenant grant itself reach by registering one.
+// hasGlobalReach reports whether the principal reaches resources across all owners.
+// Only an admin does. Owning a registered server does not, or a tenant could grant
+// itself reach by registering one.
 func (s *Server) hasGlobalReach(_ context.Context, p auth.Principal) bool {
 	return p.Admin
 }
 
-// narrowToOwner restricts an owner-scoped principal's reads to one owner, for a
-// listing filtered by owner_id. It reports false when the principal cannot read that
-// owner at all, which the caller answers with an empty list: filtering never widens
-// what a caller may see. An empty ownerID leaves the principal unchanged.
+// narrowToOwner restricts an owner-scoped principal's reads to one owner. It reports
+// false when the principal cannot read that owner, so filtering never widens what a
+// caller sees. An empty ownerID changes nothing.
 func narrowToOwner(p auth.Principal, ownerID string) (auth.Principal, bool) {
 	if ownerID == "" {
 		return p, true

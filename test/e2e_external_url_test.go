@@ -1,11 +1,7 @@
 package e2e
 
-// The tower's external URL.
-//
-// A tower cannot discover the address agents reach it at. Listen is a bind, and ":8080"
-// names no host; behind a reverse proxy the scheme, host and port a client uses all
-// belong to the proxy and appear on no local interface. So a deployment states it, and
-// the tower reports it for the console and for anything generating a `--tower` value.
+// The tower's external URL. A tower cannot discover the address agents reach it at, so a
+// deployment states it and the tower reports it.
 
 import (
 	"context"
@@ -35,8 +31,7 @@ func TestExternalURLIsReported(t *testing.T) {
 	}
 }
 
-// Unset is valid: the console falls back to the origin it loaded from, which is right
-// for a tower with a single name.
+// Unset is valid: the console falls back to the origin it loaded from.
 func TestExternalURLIsOptional(t *testing.T) {
 	t.Parallel()
 	const token = "test-token"
@@ -66,11 +61,7 @@ func TestExternalURLTrailingSlashIsStripped(t *testing.T) {
 	}
 }
 
-// A value that cannot be dialed is refused at startup rather than advertised.
-//
-// The failure mode this prevents is remote: an operator copies the address out of the
-// console, it does not work, and nothing connects the two events. Failing at startup
-// puts the error next to the mistake.
+// A value that cannot be dialed is refused at startup.
 func TestExternalURLRejectsUndialableValues(t *testing.T) {
 	t.Parallel()
 	cases := []struct {
@@ -79,8 +70,7 @@ func TestExternalURLRejectsUndialableValues(t *testing.T) {
 		{"no scheme", "tower.example.com", "scheme"},
 		{"wrong scheme", "ftp://tower.example.com", "scheme"},
 		{"bind address", "http://0.0.0.0:8080", "bind address"},
-		// A bare port parses with a Host of ":8080" but no hostname, so it lands on the
-		// same check: it names a port to bind, not a host to reach.
+		// A bare port parses with a Host of ":8080" but no hostname.
 		{"bare port", "http://:8080", "bind address"},
 	}
 	for _, tc := range cases {

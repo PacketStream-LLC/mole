@@ -53,8 +53,8 @@ interface NavEntry {
 export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
   const info = useTowerInfo();
 
-  // The shell reads the same three lists the pages do. React Query dedupes them
-  // against the pages' own hooks, so the nav counts cost no extra requests.
+  // React Query dedupes these against the pages' own hooks, so the nav counts cost no
+  // extra requests.
   const tunnels = useTunnels();
   const clients = useClients();
   const servers = useServers();
@@ -84,8 +84,7 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
     },
   ];
 
-  // Only offered when this tower owns its accounts AND the caller may administer
-  // them, so the link never leads somewhere the caller cannot act.
+  // Offered only when this tower owns its accounts and the caller may administer them.
   const access: NavEntry[] = [];
   if (info.data?.user_management === true && info.data?.account_admin === true) {
     access.push({ title: "Users", url: "/users", icon: UsersIcon });
@@ -135,10 +134,7 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
   );
 }
 
-/**
- * NavGroup shows a count only when it is non-zero, so a healthy mesh has a quiet nav
- * and any number in it means something needs attention.
- */
+/** NavGroup shows a count only when it is non-zero, so a healthy mesh has a quiet nav. */
 function NavGroup({ label, items }: { label: string; items: NavEntry[] }) {
   const { pathname } = useLocation();
 
@@ -166,9 +162,7 @@ function NavGroup({ label, items }: { label: string; items: NavEntry[] }) {
                       {count}
                       <span className="sr-only"> needing attention</span>
                     </SidebarMenuBadge>
-                    {/* The badge cannot fit once the rail is icon-width, but the fact
-                        that something needs attention still has to survive: the count
-                        degrades to a dot rather than disappearing with the label. */}
+                    {/* At icon width the badge cannot fit, so the count degrades to a dot. */}
                     <span
                       aria-hidden
                       className="bg-down pointer-events-none absolute top-1.5 right-1.5 hidden size-2 rounded-full group-data-[collapsible=icon]:block"

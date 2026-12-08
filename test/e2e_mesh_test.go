@@ -15,23 +15,12 @@ import (
 	"github.com/PacketStream-LLC/mole/pkg/molesdk"
 )
 
-// TestMeshReachesATunnelExportedThroughAnotherServer is the mesh: a consumer brokered
-// to server A reaches a tunnel whose exporting client holds its session to server B,
-// with A forwarding and the bytes really crossing both servers.
+// TestMeshReachesATunnelExportedThroughAnotherServer checks that a consumer brokered to
+// server A reaches a tunnel whose exporting client holds its session to server B.
 //
-// The topology is what makes this provable rather than merely plausible, so it is worth
-// stating plainly:
-//
-//   - Server B listens on RAW TCP only.
-//   - Server A listens on WEBSOCKET only.
-//   - The exporting client attaches to B, because B is the only server that exists when
-//     it starts.
-//   - The consumer is restricted to dialing WEBSOCKET only, so it CANNOT dial B at all.
-//
-// The test then asserts, in order: that this consumer has no path while B is the only
-// server (a single-hop design's whole answer, and it fails here), and that adding A
-// gives it one. A single-hop implementation cannot pass the second assertion after
-// passing the first, because there is no transport the consumer and B share.
+// B listens on raw TCP only and A on websocket only. The exporter attaches to B, the only
+// server when it starts, and the consumer dials websocket only, so it cannot reach B. It
+// must have no path while B is the only server and one once A exists.
 func TestMeshReachesATunnelExportedThroughAnotherServer(t *testing.T) {
 	t.Parallel()
 	const token = "test-token"
@@ -41,10 +30,8 @@ func TestMeshReachesATunnelExportedThroughAnotherServer(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
-	// 1. Server B, raw TCP only. Leaving a listen address unset closes that transport;
-	// WebRTC needs no address, so it is turned off explicitly. The topology is the whole
-	// proof here -- each server must offer exactly one transport, or the consumer could
-	// reach B directly and nothing would be forwarded.
+	// 1. Server B, raw TCP only. An unset listen address closes that transport; WebRTC
+	// needs no address, so it is turned off explicitly.
 	tcpPort := freePortNumber(t)
 	startServerAgentCfg(t, ctx, config.ServerConfig{
 		TowerURL:         towerURL,
@@ -57,13 +44,10 @@ func TestMeshReachesATunnelExportedThroughAnotherServer(t *testing.T) {
 	})
 	waitForServerTransports(t, ctx, towerURL, token, "server-b", transport.NameTCP)
 
-	// 2. The exporting client. B is the only server that exists, so B is what it
-	// attaches to and holds its session to for the rest of the test.
+	// 2. The exporting client attaches to B, the only server.
 	startExporter(t, ctx, towerURL, token, "exporter", echoAddr, molesdk.ModeRelayed)
 
-	// 3. Prove the exporter really is attached to B, using a consumer that CAN dial
-	// TCP. This is the ordinary single-hop path, and it is the setup step that pins
-	// where the exporter's held session lives.
+	// 3. A consumer that can dial TCP confirms the exporter is attached to B.
 	onB := connectSDK(t, ctx, molesdk.Options{
 		TowerURL:  towerURL,
 		Token:     token,
@@ -73,18 +57,14 @@ func TestMeshReachesATunnelExportedThroughAnotherServer(t *testing.T) {
 	tunnelID := waitForTunnel(t, ctx, onB, "echo")
 	direct := dialTunnel(t, ctx, onB, tunnelID)
 	roundTrip(t, direct, []byte("single hop, straight through the exporter's own server"))
-	// B is the only server, so B serving this consumer means B holds the exporter's
-	// session. That is the premise the rest of the test rests on.
+	// B is the only server, so B holds the exporter's session.
 	if got := portOf(t, direct.RemoteAddr().String()); got != tcpPort {
 		t.Fatalf("the single-hop session went to port %s, want server-b's %s", got, tcpPort)
 	}
 	_ = direct.Close()
 
-	// 4. A consumer that can only dial WEBSOCKET. B speaks only TCP, so there is no
-	// transport these two share and no path at all right now.
-	//
-	// This assertion is the load-bearing one. It is what makes the success below
-	// impossible to explain with a single hop.
+	// 4. A consumer that can only dial websocket shares no transport with B, so it has no
+	// path yet.
 	consumer := connectSDK(t, ctx, molesdk.Options{
 		TowerURL:       towerURL,
 		Token:          token,
@@ -102,8 +82,7 @@ func TestMeshReachesATunnelExportedThroughAnotherServer(t *testing.T) {
 		t.Fatalf("expected a 'no server' denial while only server-b exists, got: %v", err)
 	}
 
-	// 5. Server A, websocket only. It shares websocket with the consumer and TCP with
-	// server B, so it is the only thing that can join the two.
+	// 5. Server A, websocket only. It shares websocket with the consumer and TCP with B.
 	wsPort := freePortNumber(t)
 	startServerAgentCfg(t, ctx, config.ServerConfig{
 		TowerURL:         towerURL,
@@ -117,16 +96,12 @@ func TestMeshReachesATunnelExportedThroughAnotherServer(t *testing.T) {
 	waitForServerTransports(t, ctx, towerURL, token, "server-a", transport.NameWebSocket)
 	wsEndpoint := serverEndpoint(t, ctx, towerURL, token, "server-a", transport.NameWebSocket)
 
-	// 6. The same consumer now reaches the tunnel, and the bytes flow.
+	// 6. The same consumer reaches the tunnel.
 	conn := dialTunnel(t, ctx, consumer, tunnelID)
 	defer conn.Close()
 	roundTrip(t, conn, []byte("hello across the mesh: consumer -> server a -> server b -> exporter"))
 
-	// 7. And it entered through A rather than B, so the bytes crossed two servers.
-	//
-	// Success alone already implies it -- the exporter's held session is on B, and this
-	// consumer provably cannot reach B -- but the socket says so directly: the port the
-	// consumer is connected to is A's advertised websocket port, not B's TCP port.
+	// 7. It entered through A: its socket is connected to A's websocket port.
 	remotePort := portOf(t, conn.RemoteAddr().String())
 	if want := portOf(t, wsEndpoint.Address); remotePort != want {
 		t.Errorf("the consumer's session is to port %s, but server-a advertises %s (%s): "+
@@ -138,9 +113,8 @@ func TestMeshReachesATunnelExportedThroughAnotherServer(t *testing.T) {
 			"forwarded", tcpPort)
 	}
 
-	// And the exporter is still attached to B, not A. Without this the test could be
-	// satisfied by the exporter having re-attached to A at some point, which would make
-	// the path above a single hop after all.
+	// The exporter is still attached to B. Had it re-attached to A, the path above would
+	// be a single hop.
 	stillOnB := dialTunnel(t, ctx, onB, tunnelID)
 	defer stillOnB.Close()
 	roundTrip(t, stillOnB, []byte("the exporter is still held by server b"))
@@ -228,8 +202,7 @@ func TestServerDrainReattachesExporterToAnotherServer(t *testing.T) {
 }
 
 // waitForServerTransports waits until a named server advertises exactly the given
-// transports, so a test that depends on a server offering ONLY one is not racing its
-// announcement.
+// transports.
 func waitForServerTransports(t *testing.T, ctx context.Context, towerURL, token, name string, want ...string) {
 	t.Helper()
 	waitFor(t, func() bool {
@@ -267,8 +240,8 @@ func serverEndpoint(t *testing.T, ctx context.Context, towerURL, token, name, wa
 	return protocol.Endpoint{}
 }
 
-// portOf extracts the port from an advertised address, which may be a bare host:port
-// or a URL depending on the transport.
+// portOf extracts the port from an advertised address, which is a bare host:port or a URL
+// depending on the transport.
 func portOf(t *testing.T, address string) string {
 	t.Helper()
 	idx := strings.LastIndex(address, ":")
@@ -282,10 +255,9 @@ func portOf(t *testing.T, address string) string {
 	return port
 }
 
-// TestServerDrainLosesNoStreams is the rolling-restart guarantee: while one of two
-// servers drains, a stream already flowing through it keeps working, a NEW connection
-// succeeds on the first attempt (no retry loop hiding an outage), and the draining
-// server finishes as soon as its last stream ends rather than waiting out its timeout.
+// TestServerDrainLosesNoStreams checks a rolling restart: while one of two servers
+// drains, a stream already through it keeps working, a new connection succeeds on the
+// first attempt, and the draining server exits as soon as its last stream ends.
 func TestServerDrainLosesNoStreams(t *testing.T) {
 	const token = "test-token"
 	const drainTimeout = 20 * time.Second
@@ -344,7 +316,7 @@ func TestServerDrainLosesNoStreams(t *testing.T) {
 		t.Fatalf("stream went through an unknown server %s", held.RemoteAddr())
 	}
 
-	// The websocket port also answers the readiness probe a supervisor uses.
+	// The websocket port also answers the readiness probe.
 	healthStatus := func(port string) int {
 		t.Helper()
 		resp, err := http.Get("http://127.0.0.1:" + port + "/health")
@@ -361,11 +333,11 @@ func TestServerDrainLosesNoStreams(t *testing.T) {
 	drainStarted := time.Now()
 	draining.cancel()
 
-	// Draining: still listening (the held stream keeps it up) but no longer ready.
+	// Draining: still listening for the held stream, but no longer ready.
 	waitFor(t, func() bool { return healthStatus(draining.port) == http.StatusServiceUnavailable },
 		"draining server to report not ready")
 
-	// New connections during the drain succeed on the first attempt.
+	// No retry here: new connections must succeed on the first attempt.
 	for i := range 5 {
 		dialContext, stopDial := context.WithTimeout(ctx, 5*time.Second)
 		conn, err := consumer.Dial(dialContext, tunnelID)
@@ -378,10 +350,9 @@ func TestServerDrainLosesNoStreams(t *testing.T) {
 		time.Sleep(100 * time.Millisecond)
 	}
 
-	// The stream that was already flowing through the draining server still works.
 	roundTrip(t, held, []byte("held across the drain"))
 
-	// Once it ends, the draining server has nothing left to wait for.
+	// Once the held stream ends, the draining server has nothing left to wait for.
 	_ = held.Close()
 	select {
 	case <-draining.done:
@@ -392,7 +363,6 @@ func TestServerDrainLosesNoStreams(t *testing.T) {
 		t.Fatal("draining server never stopped")
 	}
 
-	// And the tunnel keeps working through the remaining server.
 	after := dialTunnel(t, ctx, consumer, tunnelID)
 	defer after.Close()
 	roundTrip(t, after, []byte("after drain"))

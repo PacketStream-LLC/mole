@@ -1,10 +1,8 @@
 package cli
 
-// A stored login knows which tower it is for, and that is the only record of it:
-// signing in writes no config file. So a command that starts from the built-in default
-// must consult the stored session, or it looks for a credential belonging to a tower
-// the user never signed in to -- and reports being signed out while a working one sits
-// on disk.
+// A stored login is the only record of which tower it is for: signing in writes no
+// config file. A command starting from the built-in default must consult it, or it
+// reports being signed out while a working credential sits on disk.
 
 import (
 	"testing"
@@ -12,7 +10,6 @@ import (
 	"github.com/PacketStream-LLC/mole/pkg/config"
 )
 
-// storeSession writes a session for a tower, as `login` would.
 func storeSession(t *testing.T, towerURL, token string) {
 	t.Helper()
 	store, err := newSessionStore()
@@ -28,8 +25,8 @@ func storeSession(t *testing.T, towerURL, token string) {
 	}
 }
 
-// The bug this fixes: signing in to a remote tower and then running a command that
-// starts from the 127.0.0.1 default reported "not signed in".
+// After signing in to a remote tower, a command starting from the 127.0.0.1 default
+// must find that login.
 func TestStoredSessionSuppliesItsTowerURL(t *testing.T) {
 	isolateCredentials(t)
 	const remote = "http://192.0.2.10:8080"
@@ -45,14 +42,12 @@ func TestStoredSessionSuppliesItsTowerURL(t *testing.T) {
 		t.Fatalf("tower URL = %q, want the stored login's %q", cfg.TowerURL, remote)
 	}
 
-	// And the token then resolves, which is the outcome that actually matters.
 	if got := authorizedHeader(t, cfg, "Authorization"); got != "Bearer mst_stored" {
 		t.Fatalf("authorization = %q, want the stored session's", got)
 	}
 }
 
-// An explicit --tower is a statement of intent and must win, even over a stored
-// session for somewhere else.
+// An explicit --tower wins over a stored session for somewhere else.
 func TestExplicitTowerWinsOverStoredSession(t *testing.T) {
 	isolateCredentials(t)
 	storeSession(t, "http://stored.example.com", "mst_stored")
@@ -64,7 +59,7 @@ func TestExplicitTowerWinsOverStoredSession(t *testing.T) {
 	if cfg.TowerURL != "http://explicit.example.com" {
 		t.Fatalf("tower URL = %q, want the explicit one", cfg.TowerURL)
 	}
-	// A session for a different tower must NOT be sent to this one.
+	// A session for a different tower must not be sent to this one.
 	if got := authorizedHeader(t, cfg, "Authorization"); got != "" {
 		t.Fatal("a session for another tower was applied to an explicitly named one")
 	}
@@ -84,8 +79,7 @@ func TestConfiguredTowerWinsOverStoredSession(t *testing.T) {
 	}
 }
 
-// With no stored session the default is left alone, so a fresh install behaves as it
-// always did.
+// With no stored session the default is left alone.
 func TestNoStoredSessionLeavesTheDefault(t *testing.T) {
 	isolateCredentials(t)
 

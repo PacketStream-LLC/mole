@@ -13,18 +13,13 @@ import (
 	"gorm.io/gorm"
 )
 
-// User is a local account that signs in with a username and password.
-//
-// Ownership is per-user: a user's OwnerID is their own id, so resources they create
-// are scoped to them. That is the whole point of the local provider -- no external
-// authority is involved, which makes it right for standalone deployments and wrong
-// for anything that needs shared or delegated ownership.
+// User is a local account that signs in with a username and password. Its OwnerID is
+// its own id, so resources a user creates are scoped to that user.
 type User struct {
 	ID       string `gorm:"primaryKey;size:64"`
 	Username string `gorm:"uniqueIndex;size:191"`
-	// PasswordHash is an encoded Argon2id hash, never a plaintext or reversible
-	// value. See hashPassword for the format. Sized so it does not become a longtext
-	// on MySQL; the encoded form is well under 255 characters.
+	// PasswordHash is an encoded Argon2id hash; see hashPassword for the format. Sized
+	// so it does not become a longtext on MySQL.
 	PasswordHash string `gorm:"size:255"`
 	// Admin grants global reach, mirroring Principal.Admin.
 	Admin     bool
@@ -43,14 +38,12 @@ type Session struct {
 	CreatedAt time.Time
 }
 
-// ErrInvalidCredentials is returned for an unknown user or a wrong password. It is
-// deliberately identical for both so the response cannot be used to enumerate
-// usernames.
+// ErrInvalidCredentials is returned for an unknown user and for a wrong password
+// alike, so the response cannot be used to enumerate usernames.
 var ErrInvalidCredentials = errors.New("local: invalid username or password")
 
-// Argon2id parameters. These follow the OWASP baseline for interactive logins: 64
-// MiB of memory with one iteration and four lanes. Memory-hardness is what makes an
-// offline attack on a stolen hash expensive.
+// Argon2id parameters, following the OWASP baseline for interactive logins: 64 MiB
+// of memory, one iteration, four lanes.
 const (
 	argonTime    = 1
 	argonMemory  = 64 * 1024
@@ -59,9 +52,8 @@ const (
 	saltLen      = 16
 )
 
-// hashPassword returns an encoded Argon2id hash in the standard PHC string format,
-// so the parameters travel with the hash and can be changed later without
-// invalidating existing passwords.
+// hashPassword returns an Argon2id hash in PHC string format, so the parameters
+// travel with the hash and can change without invalidating existing passwords.
 func hashPassword(password string) (string, error) {
 	salt := make([]byte, saltLen)
 	if _, err := rand.Read(salt); err != nil {
@@ -75,9 +67,8 @@ func hashPassword(password string) (string, error) {
 	), nil
 }
 
-// verifyPassword reports whether password matches the encoded hash. It re-derives
-// using the parameters recorded in the hash, and compares in constant time so the
-// comparison itself leaks nothing.
+// verifyPassword reports whether password matches the encoded hash, using the
+// parameters recorded in the hash and a constant-time comparison.
 func verifyPassword(encoded, password string) bool {
 	parts := strings.Split(encoded, "$")
 	// "", "argon2id", "v=19", "m=...,t=...,p=...", salt, key
@@ -106,8 +97,8 @@ func verifyPassword(encoded, password string) bool {
 	return subtle.ConstantTimeCompare(got, want) == 1
 }
 
-// CreateUser adds a local account. It fails when the username already exists rather
-// than silently updating a password, which would be a privilege-escalation footgun.
+// CreateUser adds a local account. It fails when the username exists instead of
+// updating its password.
 func CreateUser(db *gorm.DB, username, password string, admin bool) (*User, error) {
 	if strings.TrimSpace(username) == "" {
 		return nil, fmt.Errorf("local: username is required")
@@ -131,9 +122,9 @@ func CreateUser(db *gorm.DB, username, password string, admin bool) (*User, erro
 	return u, nil
 }
 
-// EnsureUser creates the account when absent and is idempotent, for seeding an
-// initial admin on startup. An existing account's password is left untouched: a
-// restart must not silently reset a password the operator has since changed.
+// EnsureUser creates the account when absent, for seeding an initial admin on
+// startup. An existing account's password is left untouched, so a restart does not
+// reset one the operator changed.
 func EnsureUser(db *gorm.DB, username, password string, admin bool) (*User, error) {
 	var existing User
 	err := db.Where("username = ?", strings.ToLower(strings.TrimSpace(username))).First(&existing).Error
@@ -146,8 +137,8 @@ func EnsureUser(db *gorm.DB, username, password string, admin bool) (*User, erro
 	return CreateUser(db, username, password, admin)
 }
 
-// SetPassword replaces a user's password and revokes their existing sessions, so a
-// password change actually ends access from anywhere already signed in.
+// SetPassword replaces a user's password and revokes their sessions, so the change
+// ends access from anywhere already signed in.
 func SetPassword(db *gorm.DB, username, password string) error {
 	if len(password) < 8 {
 		return fmt.Errorf("local: password must be at least 8 characters")
@@ -189,8 +180,8 @@ func GetUser(db *gorm.DB, id string) (*User, error) {
 	return &u, nil
 }
 
-// FindUser looks up a single account by username, applying the same normalization
-// used on write so lookups are case-insensitive.
+// FindUser looks up an account by username, normalized as on write so lookups are
+// case-insensitive.
 func FindUser(db *gorm.DB, username string) (*User, error) {
 	var u User
 	name := strings.ToLower(strings.TrimSpace(username))
@@ -203,10 +194,8 @@ func FindUser(db *gorm.DB, username string) (*User, error) {
 	return &u, nil
 }
 
-// SetPasswordByID replaces a user's password by id, revoking their sessions for
-// the same reason SetPassword does. The API works in ids because that is what a
-// client holds after listing; the CLI works in usernames because that is what an
-// operator types.
+// SetPasswordByID is SetPassword by id, which is what an API client holds after
+// listing.
 func SetPasswordByID(db *gorm.DB, id, password string) error {
 	if len(password) < 8 {
 		return fmt.Errorf("local: password must be at least 8 characters")
@@ -227,15 +216,9 @@ func SetPasswordByID(db *gorm.DB, id, password string) error {
 	})
 }
 
-// SetAdmin grants or revokes admin on an account.
-//
-// Revoking also drops the user's sessions. The Principal is rebuilt from the live
-// row on every request, so this is not strictly required for correctness -- but a
-// demotion that leaves the session alive reads as "still signed in with the old
-// powers" to an operator, and the cost of being unambiguous is one delete.
-//
-// The last admin cannot be demoted: an instance with no admin has no way to
-// create one back through the API, which would need database surgery to undo.
+// SetAdmin grants or revokes admin on an account. Revoking also drops the user's
+// sessions. The last admin cannot be demoted: an instance with no admin cannot
+// create one through the API.
 func SetAdmin(db *gorm.DB, id string, admin bool) error {
 	return db.Transaction(func(tx *gorm.DB) error {
 		var u User
@@ -260,11 +243,8 @@ func SetAdmin(db *gorm.DB, id string, admin bool) error {
 	})
 }
 
-// DeleteUser removes an account and its sessions in one transaction. An orphaned
-// session already reads as signed out (lookupSession joins to the user), but
-// leaving rows behind for a deleted account is untidy at best.
-//
-// Deleting the last admin is refused for the same reason demoting them is.
+// DeleteUser removes an account and its sessions in one transaction. Deleting the
+// last admin is refused.
 func DeleteUser(db *gorm.DB, id string) error {
 	return db.Transaction(func(tx *gorm.DB) error {
 		var u User
@@ -286,16 +266,7 @@ func DeleteUser(db *gorm.DB, id string) error {
 	})
 }
 
-// HasAdmin reports whether any admin ACCOUNT exists.
-//
-// This is the condition the seed token is gated on: an account is a credential a
-// person can sign in with and that the API can administer, so once one exists the
-// deployment can create every other credential it needs and the seed token has
-// nothing left to do.
-//
-// Admin tokens deliberately do not count. The seed token is itself an admin token,
-// so counting tokens would make it satisfy its own retirement condition and it would
-// never be valid at all.
+// HasAdmin reports whether any admin account exists. Admin tokens do not count.
 func HasAdmin(db *gorm.DB) (bool, error) {
 	var n int64
 	if err := db.Model(&User{}).Where("admin = ?", true).Count(&n).Error; err != nil {
@@ -308,9 +279,8 @@ func HasAdmin(db *gorm.DB) (bool, error) {
 // admin account at all.
 var ErrLastAdmin = errors.New("local: cannot remove the last admin account")
 
-// ensureNotLastAdmin reports an error when excludeID is the only admin left. It
-// must run inside the caller's transaction so the count cannot race a concurrent
-// demotion of the other admin.
+// ensureNotLastAdmin reports an error when excludeID is the only admin left. It must
+// run inside the caller's transaction so the count cannot race a concurrent demotion.
 func ensureNotLastAdmin(tx *gorm.DB, excludeID string) error {
 	var others int64
 	if err := tx.Model(&User{}).

@@ -50,12 +50,8 @@ func (r *REST) GetTunnelConfig(ctx context.Context, id string) (protocol.TunnelD
 	return resp, err
 }
 
-// CreateTunnel defines a tunnel on a client.
-//
-// The tower is the single source of truth for tunnels, so this is the same write the
-// console makes: the row lands in the tower and the assignment is pushed to the client,
-// which then serves it. Nothing is written locally, and the client needs no
-// configuration file entry for it.
+// CreateTunnel defines a tunnel on a client. The tower stores it and pushes the
+// assignment to the client; nothing is written locally.
 func (r *REST) CreateTunnel(ctx context.Context, req protocol.CreateTunnelRequest) (protocol.TunnelDetail, error) {
 	var resp protocol.TunnelDetail
 	err := r.do(ctx, http.MethodPost, "/v1/tunnels", req, &resp)
@@ -88,10 +84,8 @@ func (r *REST) DeleteServer(ctx context.Context, id string) error {
 	return r.do(ctx, http.MethodDelete, "/v1/servers/"+url.PathEscape(id), nil, nil)
 }
 
-// DeleteClient removes a client and the tunnels it serves.
-//
-// An agent calls this on itself when it is ephemeral: the row exists to describe an
-// agent, and one that is not coming back should not leave one behind.
+// DeleteClient removes a client and the tunnels it serves. An ephemeral agent calls it
+// on itself.
 func (r *REST) DeleteClient(ctx context.Context, id string) error {
 	return r.do(ctx, http.MethodDelete, "/v1/clients/"+url.PathEscape(id), nil, nil)
 }
@@ -173,10 +167,8 @@ func (r *REST) DiscoverServers(ctx context.Context) (protocol.DiscoverServersRes
 }
 
 // PickServer returns a server for an exporting client to hold its session to.
-//
-// preferred is the server the tower asked this client to move to, if any, and wins
-// while it is still listed. Otherwise the first advertising server wins: the tower
-// lists the least loaded first, so taking it is what spreads clients over the fleet.
+// preferred, the server the tower asked this client to move to, wins while it is
+// listed. Otherwise the first wins, because the tower lists the least loaded first.
 func (r *REST) PickServer(ctx context.Context, preferred string) (protocol.DiscoveredServer, error) {
 	resp, err := r.DiscoverServers(ctx)
 	if err != nil {

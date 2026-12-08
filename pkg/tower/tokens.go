@@ -1,24 +1,9 @@
 package tower
 
-// Agent token administration.
-//
-// A server is not a person and cannot sign in, so it authenticates with a long-lived
-// token. These endpoints are what let an administrator mint one per server, which is
-// what makes a credential revocable on its own: a server whose key leaks is revoked
-// by deleting one row, without touching any other agent.
-//
-// Without them the only credential a server could use is the seed token, which is
-// shared, administrative, and retired as soon as the instance has an admin. Minting
-// per-agent tokens is therefore not a convenience -- it is what makes a provisioned
-// deployment able to run servers at all.
-//
-// A token VALUE is returned exactly once, from the create call. Nothing recovers it
-// afterwards, so a listing cannot be used to collect credentials.
-//
-// These exist only for a provider that ISSUES its own credentials. Like the account
-// endpoints, they are always registered -- the OpenAPI document is built from a
-// zero-value Server -- and report 501 when the active provider cannot administer
-// tokens.
+// Agent token administration. A server cannot sign in, so it authenticates with a
+// long-lived token minted here, one per server so each can be revoked alone. A token
+// value is returned once, from the create call. The routes are always registered and
+// answer 501 when the provider does not issue its own credentials.
 
 import (
 	"context"
@@ -32,7 +17,6 @@ import (
 	"github.com/danielgtaylor/huma/v2"
 )
 
-// registerTokenRoutes wires agent token administration onto the API.
 func (s *Server) registerTokenRoutes(api huma.API) {
 	huma.Register(api, huma.Operation{
 		OperationID: "list-tokens",
@@ -59,8 +43,6 @@ func (s *Server) registerTokenRoutes(api huma.API) {
 	}, s.handleRevokeToken)
 }
 
-// tokenAdmin returns the provider's token-administration capability, or a 501 when
-// the active provider does not issue its own credentials.
 func (s *Server) tokenAdmin() (auth.TokenAdministrator, error) {
 	ta, ok := s.provider.(auth.TokenAdministrator)
 	if !ok {
@@ -70,12 +52,9 @@ func (s *Server) tokenAdmin() (auth.TokenAdministrator, error) {
 	return ta, nil
 }
 
-// requireTokenAdmin authorizes token administration.
-//
-// An agent token is an instance-wide credential -- it can be minted with admin, and
-// it authenticates without a person present -- so issuing one requires admin, not
-// merely ownership of something. It returns 403 rather than 404 for the same reason
-// account administration does: the endpoint itself is not a secret.
+// requireTokenAdmin requires admin: an agent token is an instance-wide credential
+// that authenticates with no person present. It answers 403, not 404, as account
+// administration does.
 func (s *Server) requireTokenAdmin(ctx context.Context) (auth.TokenAdministrator, error) {
 	ta, err := s.tokenAdmin()
 	if err != nil {
@@ -114,8 +93,8 @@ func (s *Server) handleListTokens(ctx context.Context, _ *struct{}) (*listTokens
 	if err != nil {
 		return nil, huma.Error500InternalServerError("list tokens", err)
 	}
-	// Mark the caller's own credential so a UI can explain why it cannot be revoked
-	// here, rather than offering a control that would fail.
+	// The caller's own credential is marked so a UI can explain why it cannot be revoked
+	// here.
 	selfID, _ := ta.TokenIDForValue(ctx, tokenFromContext(ctx))
 
 	out := &listTokensOutput{Body: protocol.ListTokensResponse{
@@ -145,9 +124,8 @@ func (s *Server) handleCreateToken(ctx context.Context, in *createTokenInput) (*
 	}
 	p := principalFromContext(ctx)
 
-	// Default the owner to the caller's own. A non-admin token needs one, and the
-	// caller's is the only sane default; an explicit value still wins, which is how an
-	// admin provisions on another owner's behalf.
+	// The owner defaults to the caller's. An explicit value wins, which is how an admin
+	// provisions for another owner.
 	ownerID := in.Body.OwnerID
 	if ownerID == "" && !in.Body.Admin {
 		ownerID = p.OwnerID
@@ -155,8 +133,8 @@ func (s *Server) handleCreateToken(ctx context.Context, in *createTokenInput) (*
 
 	value, info, err := ta.CreateToken(ctx, ownerID, in.Body.UserID, in.Body.Label, in.Body.Admin)
 	if err != nil {
-		// The provider holds the invariants (an owner is required unless admin), and
-		// its message names which one failed, so it is worth passing through.
+		// The provider's message names the invariant that failed (an owner is required
+		// unless admin).
 		return nil, huma.Error400BadRequest(err.Error())
 	}
 	return &createTokenOutput{
@@ -184,9 +162,8 @@ func (s *Server) handleRevokeToken(ctx context.Context, in *revokeTokenInput) (*
 		return nil, err
 	}
 
-	// Refuse to revoke the credential making this request. It would succeed and then
-	// strand the caller mid-session, which is worse than a clear refusal -- and unlike
-	// signing out, there is no way to undo it.
+	// Revoking the credential making this request would strand the caller mid-session
+	// with no way to undo it.
 	if selfID, ok := ta.TokenIDForValue(ctx, tokenFromContext(ctx)); ok && selfID == in.ID {
 		return nil, huma.Error409Conflict("cannot revoke the token you are authenticating with")
 	}

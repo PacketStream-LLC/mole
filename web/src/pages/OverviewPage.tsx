@@ -21,14 +21,8 @@ import { Separator } from "@/components/ui/separator";
 import { cn } from "@/lib/utils";
 
 /**
- * OverviewPage answers the two questions an operator opens this console with:
- * "is everything up?" and, when it isn't, "why can't it reach?".
- *
- * Neither is a field the tower publishes. Both are derived by joining tunnels to the
- * clients that export them and the servers that relay them (see api/health.ts). The
- * page is ordered by how urgently each part is needed: one verdict sentence, the
- * counts behind it, then the specific paths that are broken and what is blocking
- * each one.
+ * OverviewPage says whether everything is up and, when it is not, what is blocking each
+ * path. Both are derived in api/health.ts; the tower publishes neither.
  */
 export function OverviewPage() {
   const tunnels = useTunnels();
@@ -40,8 +34,8 @@ export function OverviewPage() {
 
   const clientList = clients.data?.clients ?? [];
   const serverList = servers.data?.servers ?? [];
-  // Tunnels can arrive before clients and servers do. Until all three are in, the
-  // join has nothing to conclude from, so it must not name a cause.
+  // Tunnels can arrive before clients and servers. Until all three are in, the join
+  // must not name a cause.
   const joined = !clients.isPending && !servers.isPending;
   const health = resolveAll(tunnels.data?.tunnels ?? [], clientList, serverList, joined);
   const mesh = summarize(health, clientList, serverList);
@@ -64,8 +58,7 @@ export function OverviewPage() {
 
       {!mesh.empty && <MeshCards mesh={mesh} />}
 
-      {/* Withheld until the join is complete: a partial snapshot lists tunnels that
-          are not actually blocked, which is worse than showing nothing yet. */}
+      {/* A partial snapshot would list tunnels that are not blocked. */}
       {joined && blocked.length > 0 && (
         <section className="flex flex-col gap-3">
           <div className="flex items-baseline justify-between gap-2">
@@ -90,10 +83,7 @@ export function OverviewPage() {
   );
 }
 
-/**
- * MeshCards is the arithmetic behind the verdict: three ratios, each with a footer
- * stating what the shortfall means rather than repeating the number.
- */
+/** MeshCards shows the three ratios behind the verdict. */
 function MeshCards({ mesh }: { mesh: ReturnType<typeof summarize> }) {
   const clientsDown = mesh.clientsTotal - mesh.clientsOnline;
 
@@ -158,10 +148,7 @@ function MeshCards({ mesh }: { mesh: ReturnType<typeof summarize> }) {
   );
 }
 
-/**
- * Verdict is the sentence the page exists for. It states the conclusion first and the
- * arithmetic second, because an operator mid-incident reads the first line and acts.
- */
+/** Verdict states the conclusion first and the arithmetic second. */
 function Verdict({
   loading,
   mesh,
@@ -175,8 +162,7 @@ function Verdict({
   return (
     <Card className="py-4">
       <CardHeader className="grid-cols-[auto_1fr] items-start gap-3">
-        {/* The glyph shape carries the state and the tone agrees with it, so the
-            verdict survives greyscale without needing a coloured card. */}
+        {/* The glyph shape carries the state, so the verdict survives greyscale. */}
         <span
           className={cn(
             "flex size-8 items-center justify-center rounded-full [&>svg]:size-4",
@@ -202,11 +188,9 @@ const verdictMark = {
 } as const;
 
 /**
- * read turns the summary into the one sentence worth leading with.
- *
- * The order of these branches is the priority order an operator cares about: a
- * pending read is not a verdict, an empty tower is not an outage, and something
- * unreachable outranks something merely unverifiable.
+ * read turns the summary into the leading sentence. Branch order is priority: a pending
+ * read is not a verdict, an empty tower is not an outage, and unreachable outranks
+ * unverifiable.
  */
 function read(
   loading: boolean,
@@ -273,9 +257,8 @@ function read(
   };
 }
 
-// The metric note is now a reUI semantic Badge rather than an outline chip tinted by
-// hand. Each tone maps to the `-light` variant whose hue the console aliases to the
-// same status colour, so the badge agrees with the glyph without a manual `text-*`.
+// Each tone maps to the reUI `-light` Badge variant that the console aliases to the same
+// status colour.
 const noteVariant = {
   up: "success-light",
   down: "destructive-light",
@@ -320,12 +303,7 @@ function Metric({
   );
 }
 
-/**
- * BlockedRow names the tunnel, states the blocking condition as a sentence, and links
- * to the hop to go look at. The link is the point: a status page that tells you
- * something is broken without telling you where to go has moved the problem, not
- * helped with it.
- */
+/** BlockedRow names the tunnel, states what is blocking it, and links to the hop to look at. */
 function BlockedRow({ health }: { health: TunnelHealth }) {
   const unknown = health.reach === "unknown";
 
@@ -345,9 +323,7 @@ function BlockedRow({ health }: { health: TunnelHealth }) {
           {health.reason ?? "Checking the path…"}
         </p>
       </div>
-      {/* Straight to the machine that is blocking, not to the list of all of them:
-          the join already identified it, so making the operator find it again would
-          throw away the answer this page just computed. */}
+      {/* Link to the blocking machine itself: the join already identified it. */}
       {health.blockedAt === "client" && health.client && (
         <Button asChild variant="outline" size="sm">
           <Link to={`/clients/${health.client.id}`}>

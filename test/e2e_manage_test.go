@@ -39,11 +39,8 @@ func apiGet[T any](t *testing.T, ctx context.Context, towerURL, token, path stri
 	return out, resp.StatusCode
 }
 
-// apiGetRaw performs an authenticated GET and returns the response body verbatim.
-//
-// Decoding into a struct cannot prove a field is ABSENT -- an unknown field is silently
-// dropped -- so a test asserting the API does not disclose something has to read the
-// bytes it actually sent.
+// apiGetRaw performs an authenticated GET and returns the response body verbatim, for
+// asserting a field is absent: decoding into a struct drops unknown fields.
 func apiGetRaw(t *testing.T, ctx context.Context, towerURL, token, path string) (string, int) {
 	t.Helper()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, towerURL+path, nil)
@@ -82,9 +79,7 @@ func apiPostJSON(t *testing.T, ctx context.Context, towerURL, token, path string
 	return resp.StatusCode
 }
 
-// apiPostJSONInto is apiPostJSON for a call whose RESPONSE matters, decoding it into
-// out. It exists because a minted token's value is returned once and nowhere else, so
-// discarding the body would lose the credential.
+// apiPostJSONInto is apiPostJSON that also decodes the response into out.
 func apiPostJSONInto(t *testing.T, ctx context.Context, towerURL, token, path string, body, out any) int {
 	t.Helper()
 	data, err := json.Marshal(body)
@@ -112,11 +107,8 @@ func apiPostJSONInto(t *testing.T, ctx context.Context, towerURL, token, path st
 	return resp.StatusCode
 }
 
-// apiPostRawJSON performs an authenticated POST with a body given as literal JSON.
-//
-// It exists for asserting what the tower does with a field its own DTOs cannot express.
-// Marshalling a struct can only ever produce requests this repo already believes in, so
-// a test about a REMOVED field has to write the bytes itself.
+// apiPostRawJSON performs an authenticated POST with a body given as literal JSON, for
+// fields the tower's DTOs cannot express.
 func apiPostRawJSON(t *testing.T, ctx context.Context, towerURL, token, path, body string) int {
 	t.Helper()
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, towerURL+path, strings.NewReader(body))
@@ -174,9 +166,8 @@ func apiDelete(t *testing.T, ctx context.Context, towerURL, token, path string) 
 }
 
 // TestManagementEndpoints covers the admin API the UI is built on: listing is
-// owner-scoped for ordinary callers and global for admins, deletes are
-// authorized through the ownership store, and a cross-owner delete is reported as
-// 404 rather than disclosing that the id exists.
+// owner-scoped for ordinary callers and global for admins, and a cross-owner delete is
+// reported as 404.
 func TestManagementEndpoints(t *testing.T) {
 	t.Parallel()
 	const tokenA, tokenB, tokenReader, tokenAdmin = "owner-a-token", "owner-b-token", "reader-token", "admin-token"
@@ -201,7 +192,6 @@ func TestManagementEndpoints(t *testing.T) {
 	startExporter(t, ctx, towerURL, tokenA, "exporter-a", echoAddr, "")
 	startExporter(t, ctx, towerURL, tokenB, "exporter-b", echoAddr, "")
 
-	// Wait until both owners' clients have registered and connected.
 	waitFor(t, func() bool {
 		a, _ := apiGet[protocol.ListClientsResponse](t, ctx, towerURL, tokenA, "/v1/clients")
 		b, _ := apiGet[protocol.ListClientsResponse](t, ctx, towerURL, tokenB, "/v1/clients")
@@ -209,8 +199,7 @@ func TestManagementEndpoints(t *testing.T) {
 			a.Clients[0].Connected && b.Clients[0].Connected
 	}, "both clients to register and connect")
 
-	// Each owner sees only its own client, and is not told the owner id (it
-	// already knows its own, and disclosing it invites confusion).
+	// Each owner sees only its own client, and is not told the owner id.
 	ownerA, status := apiGet[protocol.ListClientsResponse](t, ctx, towerURL, tokenA, "/v1/clients")
 	if status != http.StatusOK {
 		t.Fatalf("owner A list clients: status %d", status)
@@ -257,7 +246,6 @@ func TestManagementEndpoints(t *testing.T) {
 		}
 	}
 
-	// /v1/info reports the deployment shape the UI adapts to.
 	info, status := apiGet[protocol.TowerInfoResponse](t, ctx, towerURL, tokenAdmin, "/v1/info")
 	if status != http.StatusOK {
 		t.Fatalf("info: status %d", status)
@@ -286,13 +274,13 @@ func TestManagementEndpoints(t *testing.T) {
 	if got := apiDelete(t, ctx, towerURL, tokenB, "/v1/clients/"+victim); got != http.StatusNotFound {
 		t.Fatalf("cross-owner delete returned %d, want 404", got)
 	}
-	// ...and must not actually delete anything.
+	// It must not delete anything either.
 	stillThere, _ := apiGet[protocol.ListClientsResponse](t, ctx, towerURL, tokenA, "/v1/clients")
 	if len(stillThere.Clients) != 1 {
 		t.Fatalf("cross-owner delete removed the client: %d remain", len(stillThere.Clients))
 	}
 
-	// The owner can delete its own client, which also removes its tunnels.
+	// Deleting a client also removes its tunnels.
 	if got := apiDelete(t, ctx, towerURL, tokenA, "/v1/clients/"+victim); got != http.StatusNoContent {
 		t.Fatalf("owner delete returned %d, want 204", got)
 	}
@@ -310,9 +298,8 @@ func TestManagementEndpoints(t *testing.T) {
 	}
 }
 
-// TestCORSWildcardRejected pins the startup guard: a credentialed API must not be
-// configured with a wildcard origin, since that would let any site drive it as the
-// signed-in user.
+// TestCORSWildcardRejected checks the startup guard: a wildcard origin on a credentialed
+// API would let any site drive it as the signed-in user.
 func TestCORSWildcardRejected(t *testing.T) {
 	t.Parallel()
 	_, err := tower.New(config.TowerConfig{

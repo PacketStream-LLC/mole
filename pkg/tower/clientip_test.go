@@ -10,10 +10,9 @@ import (
 	"github.com/PacketStream-LLC/mole/pkg/config"
 )
 
-// The tower takes the client as the server's websocket listener does: only from a
-// trusted proxy, and X-Forwarded-For read from the right, so an address the client
-// wrote itself on the left is never taken. fiber's TrustProxy does this; the test
-// pins it, since the tower's request log depends on it.
+// X-Forwarded-For is read from the right and only from a trusted proxy, so an
+// address the client wrote on the left is never taken. fiber's TrustProxy does
+// this; the test pins it because the tower's request log depends on it.
 func TestTowerResolvesTheClientFromTheRight(t *testing.T) {
 	ip := func(cfg config.TowerConfig, xff ...string) string {
 		t.Helper()

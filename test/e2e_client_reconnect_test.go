@@ -17,10 +17,9 @@ import (
 	"github.com/PacketStream-LLC/mole/pkg/tower"
 )
 
-// A tower restarting for a deploy drops every client at once. An exporting client
-// reconnects under its own identity and keeps its tunnel reachable, and a consumer that
-// was connected before rejoins and dials again; on dev both used to stay down until
-// restarted by hand, the daemon by exiting and the consumer on a dead connection.
+// A tower restart drops every client at once. An exporting client reconnects under its
+// own identity and keeps its tunnel reachable, and a consumer connected before the
+// restart rejoins and dials again.
 func TestClientsCarryOnAfterTheTowerRestarts(t *testing.T) {
 	const token = "test-token"
 	addr := freePort(t)
@@ -110,8 +109,7 @@ func TestClientsCarryOnAfterTheTowerRestarts(t *testing.T) {
 	}
 }
 
-// Deleting a client still stops it. Its connection drops as on a restart, but the tower
-// refuses its id on the way back in, so it does not carry on as a deleted identity.
+// A deleted client stops: the tower refuses its id when it tries to reconnect.
 func TestDeletedClientStopsInsteadOfReconnecting(t *testing.T) {
 	t.Parallel()
 	const token = "test-token"

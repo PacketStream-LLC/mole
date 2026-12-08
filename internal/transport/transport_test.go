@@ -8,11 +8,8 @@ import (
 	"time"
 )
 
-// TestTransportsRoundTrip runs the SAME test against every registered transport.
-//
-// That it can be written once is the whole point of the abstraction: websocket
-// needs a URL with a path, raw TCP needs only host:port, and neither difference is
-// visible here. A caller binds, reads Endpoint(), and dials it back.
+// TestTransportsRoundTrip runs the same bind, advertise and dial against every
+// registered transport.
 func TestTransportsRoundTrip(t *testing.T) {
 	for _, name := range Available() {
 		t.Run(name, func(t *testing.T) {
@@ -23,8 +20,7 @@ func TestTransportsRoundTrip(t *testing.T) {
 
 			ln, err := tr.Listen(ListenConfig{Bind: "127.0.0.1:0"})
 			if err != nil {
-				// WebRTC is registered but needs signaling, so it cannot round-trip in
-				// isolation. Skipping keeps this table honest without special-casing.
+				// WebRTC needs signaling, so it cannot round-trip standalone.
 				t.Skipf("%s cannot listen standalone: %v", name, err)
 			}
 			defer ln.Close()
@@ -37,8 +33,6 @@ func TestTransportsRoundTrip(t *testing.T) {
 				t.Fatal("endpoint address is empty")
 			}
 
-			// Echo one stream back, to prove the session is really multiplexed and
-			// bidirectional rather than just connectable.
 			go func() {
 				sess, err := ln.Accept()
 				if err != nil {
@@ -56,7 +50,6 @@ func TestTransportsRoundTrip(t *testing.T) {
 			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 			defer cancel()
 
-			// Dial the address the listener advertised, verbatim.
 			sess, err := tr.Dial(ctx, DialConfig{Address: ep.Address})
 			if err != nil {
 				t.Fatalf("dial %s: %v", ep.Address, err)
@@ -84,9 +77,8 @@ func TestTransportsRoundTrip(t *testing.T) {
 	}
 }
 
-// Each transport's advertised address is its own business, and they genuinely do
-// not share a shape. This pins that: websocket needs a URL with a path, raw TCP must
-// have neither. It is why a path cannot live in any shared type.
+// Each transport's address has its own shape: websocket needs a URL with a
+// path, raw TCP must have neither.
 func TestEndpointAddressShapeIsPerTransport(t *testing.T) {
 	ws, err := Get(NameWebSocket)
 	if err != nil {
@@ -119,8 +111,7 @@ func TestEndpointAddressShapeIsPerTransport(t *testing.T) {
 	}
 }
 
-// A wildcard bind with no public IP must fail for every address-based transport,
-// since none of them can discover the routable address.
+// No address-based transport can discover its routable address.
 func TestListenWildcardWithoutPublicIPFails(t *testing.T) {
 	for _, name := range []string{NameWebSocket, NameTCP} {
 		tr, err := Get(name)
@@ -135,8 +126,7 @@ func TestListenWildcardWithoutPublicIPFails(t *testing.T) {
 	}
 }
 
-// Every transport is compiled in, so all three are registered regardless of build
-// tags. Which ones an agent uses is a runtime decision, not a compile-time one.
+// All three transports are registered regardless of build tags.
 func TestAllTransportsAreCompiledIn(t *testing.T) {
 	for _, name := range []string{NameWebSocket, NameTCP, NameWebRTC} {
 		if _, err := Get(name); err != nil {
@@ -145,7 +135,7 @@ func TestAllTransportsAreCompiledIn(t *testing.T) {
 	}
 }
 
-// Available must be preference-ordered so an agent's report doubles as its ranking.
+// Available is preference-ordered so an agent's report doubles as its ranking.
 func TestAvailableIsPreferenceOrdered(t *testing.T) {
 	got := Available()
 	if len(got) == 0 {
@@ -166,8 +156,7 @@ func TestAvailableIsPreferenceOrdered(t *testing.T) {
 		}
 		last = r
 	}
-	// websocket is the fallback, so it must always be present and never first when
-	// a cheaper transport is linked in.
+	// websocket is the fallback, so it ranks last.
 	if got[len(got)-1] != NameWebSocket && len(got) > 1 {
 		t.Errorf("websocket should rank last as the fallback, got %v", got)
 	}

@@ -1,7 +1,6 @@
-// Package oidc implements OpenID Connect discovery and browser/device OAuth2
-// login flows for the mole client. Endpoints are ALWAYS obtained
-// from the issuer's discovery document (<issuer>/.well-known/openid-configuration);
-// no authorization, token, or device endpoint is ever hardcoded.
+// Package oidc implements OpenID Connect discovery and the browser and device OAuth2
+// login flows for the mole client. Endpoints always come from the issuer's discovery
+// document, never from a hardcoded URL.
 package oidc
 
 import (
@@ -16,8 +15,8 @@ import (
 	"golang.org/x/oauth2"
 )
 
-// Discovery is the subset of the OpenID Connect / OAuth2 discovery document
-// (RFC 8414 + OIDC Discovery) that the login flows rely on.
+// Discovery is the subset of the discovery document (RFC 8414, OIDC Discovery) the
+// login flows use.
 type Discovery struct {
 	Issuer                      string `json:"issuer"`
 	AuthorizationEndpoint       string `json:"authorization_endpoint"`
@@ -27,9 +26,8 @@ type Discovery struct {
 	RevocationEndpoint          string `json:"revocation_endpoint"`
 }
 
-// Discover fetches and parses the discovery document for issuer. The well-known
-// path is appended to the issuer per the OIDC Discovery spec; the issuer in the
-// returned document is validated to match to guard against mix-up attacks.
+// Discover fetches the discovery document for issuer. The issuer in the document
+// must match, to guard against mix-up attacks.
 func Discover(ctx context.Context, httpClient *http.Client, issuer string) (*Discovery, error) {
 	issuer = strings.TrimRight(strings.TrimSpace(issuer), "/")
 	if issuer == "" {
@@ -70,15 +68,13 @@ func Discover(ctx context.Context, httpClient *http.Client, issuer string) (*Dis
 	if d.TokenEndpoint == "" {
 		return nil, fmt.Errorf("oidc: discovery document missing token_endpoint")
 	}
-	// Guard against issuer mix-up: the advertised issuer must match.
 	if got := strings.TrimRight(strings.TrimSpace(d.Issuer), "/"); got != "" && got != issuer {
 		return nil, fmt.Errorf("oidc: discovery issuer %q does not match requested %q", got, issuer)
 	}
 	return &d, nil
 }
 
-// Endpoint returns an oauth2.Endpoint built from the discovered endpoints. The
-// caller supplies nothing hardcoded; every URL comes from Discover.
+// Endpoint returns an oauth2.Endpoint built from the discovered endpoints.
 func (d *Discovery) Endpoint() oauth2.Endpoint {
 	return oauth2.Endpoint{
 		AuthURL:       d.AuthorizationEndpoint,
@@ -88,8 +84,6 @@ func (d *Discovery) Endpoint() oauth2.Endpoint {
 	}
 }
 
-// httpClientWithTimeout returns a client with a sane default timeout used for
-// discovery and token requests.
 func httpClientWithTimeout(base *http.Client) *http.Client {
 	if base != nil {
 		return base

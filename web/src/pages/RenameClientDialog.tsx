@@ -17,11 +17,9 @@ import { Field, FieldDescription, FieldGroup, FieldLabel } from "@/components/ui
 import { Input } from "@/components/ui/input";
 
 /**
- * RenameClientDialog names a client for the console.
- *
- * A client reports its own name -- its --name, or its host name -- every time it
- * connects. A rename here holds over that, and clearing it returns to the reported one,
- * so the field says what the client reports instead of leaving that to be guessed.
+ * RenameClientDialog names a client for the console. A client reports its own name
+ * (--name or host name) on every connect; a rename overrides it, and clearing the rename
+ * returns to the reported one.
  */
 export function RenameClientDialog({
   client,

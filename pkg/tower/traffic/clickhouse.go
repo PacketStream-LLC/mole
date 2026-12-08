@@ -21,13 +21,10 @@ import (
 //	relay_traffic_1m_local        per-minute sums without the session
 //	relay_traffic, relay_traffic_1m   Distributed over the two _local tables
 //
-// The raw table answers anything about a single session and is kept for a short
-// retention. Everything else reads the per-minute table, which is far smaller and is
-// kept for much longer. A SummingMergeTree collapses its rows in the background, so
-// queries still sum() rather than trusting one row per key. Each node consumes its
-// share of the topic into its own _local tables, and the views fire on those local
-// inserts only -- a part a replica fetches does not re-trigger them -- so nothing is
-// counted twice.
+// The raw table answers single-session queries and has a short retention;
+// everything else reads the smaller per-minute table. SummingMergeTree collapses
+// rows in the background, so queries still sum(). The views fire on local inserts
+// only, so a part a replica fetches is not counted twice.
 const (
 	chRawTable = "relay_traffic"
 	chAggTable = "relay_traffic_1m"
@@ -299,9 +296,8 @@ func (g *ClickHouseDDLGenerator) GenerateTeardown(includeStorage bool) string {
 	return sb.String()
 }
 
-// SplitStatements splits a generated DDL script into individual statements for
-// sequential execution (the HTTP interface runs one statement at a time). Comments and
-// blank lines are dropped.
+// SplitStatements splits a generated DDL script into statements, dropping comments
+// and blank lines. The HTTP interface runs one statement at a time.
 func SplitStatements(ddl string) []string {
 	var stmts []string
 	for _, raw := range strings.Split(ddl, ";") {

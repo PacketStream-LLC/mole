@@ -7,24 +7,18 @@ import (
 	"golang.org/x/oauth2"
 )
 
-// ExchangeRequest is a single authorization-code exchange. RedirectURI must match
-// the one the authorization request used. Verifier carries the PKCE code_verifier
-// for a public client; a confidential client (Config.ClientSecret set) may send it
-// too, since PKCE and client authentication are not mutually exclusive.
+// ExchangeRequest is one authorization-code exchange. RedirectURI must match the
+// authorization request's. Verifier is the PKCE code_verifier; a confidential client
+// may send it too.
 type ExchangeRequest struct {
 	Code        string
 	RedirectURI string
 	Verifier    string
 }
 
-// Exchange completes an Authorization Code exchange against the issuer's discovered
-// token endpoint and returns the resulting token.
-//
-// It serves both client shapes from one path: a public client leaves
-// Config.ClientSecret empty and authenticates the code with the PKCE verifier,
-// while a confidential client sets ClientSecret and is authenticated by the token
-// endpoint. This is the server-side half a browser cannot perform itself, because a
-// browser cannot hold a client secret.
+// Exchange completes an authorization-code exchange at the issuer's token endpoint.
+// A public client authenticates the code with the PKCE verifier; a confidential one
+// also presents ClientSecret.
 func (c Config) Exchange(ctx context.Context, req ExchangeRequest) (*oauth2.Token, error) {
 	if req.Code == "" {
 		return nil, fmt.Errorf("oidc: exchange requires an authorization code")
@@ -57,9 +51,9 @@ func (c Config) Exchange(ctx context.Context, req ExchangeRequest) (*oauth2.Toke
 	return tok, nil
 }
 
-// endpointWithAuthStyle picks how client credentials are presented. A confidential
-// client defaults to HTTP Basic (client_secret_basic), which issuers advertise most
-// often; a public client sends parameters in the body, matching the login flows.
+// endpointWithAuthStyle picks how client credentials are presented: HTTP Basic by
+// default for a confidential client, which issuers advertise most often, and body
+// parameters for a public one.
 func endpointWithAuthStyle(d *Discovery, clientSecret string, authStyle oauth2.AuthStyle) oauth2.Endpoint {
 	ep := d.Endpoint()
 	if authStyle != oauth2.AuthStyleAutoDetect {

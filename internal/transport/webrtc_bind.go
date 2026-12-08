@@ -9,19 +9,17 @@ import (
 	"github.com/pion/webrtc/v4"
 )
 
-// iceBind is a validated set of local IPs ICE may gather candidates on. The zero
-// value gathers on every address.
+// iceBind is a validated set of local IPs ICE may gather candidates on. The
+// zero value gathers on every address.
 type iceBind struct {
 	ips []net.IP
 	// key identifies the set, so peers with the same set share one pion API.
 	key string
 }
 
-// parseICEBind validates a configured bind list.
-//
-// It refuses an address this host does not have rather than letting ICE quietly
-// gather nothing on it: a handshake that can never produce a candidate fails only at
-// connection time, on the far side, as a timeout.
+// parseICEBind validates a configured bind list. An address this host lacks is
+// refused here, since ICE would otherwise gather nothing and the peer would
+// only see a timeout.
 func parseICEBind(raw []string) (iceBind, error) {
 	if len(raw) == 0 {
 		return iceBind{}, nil
@@ -55,9 +53,8 @@ func parseICEBind(raw []string) (iceBind, error) {
 	return b, nil
 }
 
-// ValidateICEBind reports whether every entry is an IP assigned to this host, as
-// ICEBind requires. It lets an agent that only DIALS with a bind set refuse a bad
-// one at startup rather than at its first connection.
+// ValidateICEBind reports whether every entry is an IP assigned to this host,
+// so a dial-only agent can refuse a bad bind set at startup.
 func ValidateICEBind(raw []string) error {
 	_, err := parseICEBind(raw)
 	return err
@@ -79,11 +76,9 @@ func localIPs() ([]net.IP, error) {
 
 func (b iceBind) keep(ip net.IP) bool { return slices.ContainsFunc(b.ips, ip.Equal) }
 
-// apply configures a SettingEngine to gather only on the bound IPs.
-//
-// The IP filter covers server-reflexive and relay gathering as well as host
-// candidates, so STUN and TURN traffic also leaves from the bound addresses. pion
-// skips loopback unless told otherwise, so binding a loopback address opts it in.
+// apply makes a SettingEngine gather only on the bound IPs, for STUN and TURN
+// as well as host candidates. pion skips loopback unless told, so a bound
+// loopback address opts it in.
 func (b iceBind) apply(se *webrtc.SettingEngine) {
 	if len(b.ips) == 0 {
 		return

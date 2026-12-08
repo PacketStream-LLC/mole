@@ -1,13 +1,8 @@
-// Command httpcheck is the HTTP-path end-to-end verifier. It performs HTTP GETs
-// against one or more nginx reverse proxies (given as MOLE_HTTP_TARGETS, a
-// comma-separated list of base URLs) and asserts each returns the deterministic
-// origin body. Each proxy fronts a mole tunnel exposed locally as a Unix domain
-// socket, so a 200 with the expected body proves the full path:
+// Command httpcheck GETs each nginx reverse proxy in MOLE_HTTP_TARGETS (a comma-separated
+// list of base URLs) and exits 0 only when every one returns the origin body. Each proxy
+// fronts a mole tunnel exposed as a Unix socket:
 //
 //	httporigin (no published port) -> mole tunnel -> UDS -> nginx -> httpcheck
-//
-// It exits 0 only when every target matches, so a docker-compose run can gate
-// on its exit code.
 package main
 
 import (
@@ -62,8 +57,8 @@ func run() error {
 	return nil
 }
 
-// checkOne GETs the target, retrying until it returns the expected body or the
-// context expires (the proxy + tunnel + exporting client may still be warming).
+// checkOne GETs the target, retrying until it returns the expected body or the context
+// expires: the proxy, tunnel and exporting client may still be starting.
 func checkOne(ctx context.Context, base string) error {
 	client := &http.Client{Timeout: 5 * time.Second}
 	var lastErr error

@@ -1,13 +1,6 @@
-// Status glyphs, drawn here rather than pulled from a set.
-//
-// These four have a job no generic icon set does: each state must be told apart by
-// SHAPE alone, because colour is not available to every operator or every screen. A
-// filled disc, a hollow ring, a triangle and a dash are distinguishable in greyscale;
-// four coloured dots are not.
-//
-// Everything else the console needs -- nav, actions, verdict marks -- now comes from
-// lucide, which arrived with the shadcn primitives. Hand-drawing those bought nothing
-// once the dependency was already present.
+// Status glyphs are drawn here because each state must be told apart by shape alone: a
+// filled disc, a hollow ring, a triangle and a dash survive greyscale. Every other icon
+// comes from lucide.
 
 interface IconProps {
   /** Rendered size in px. */

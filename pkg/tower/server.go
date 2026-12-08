@@ -18,16 +18,13 @@ import (
 	"github.com/gofiber/fiber/v3"
 	"gorm.io/gorm"
 
-	// Register every auth provider enabled in this build. Which providers are
-	// compiled in is controlled by build tags on the import files in that package.
+	// Registers the auth providers compiled into this build; build tags in that package
+	// select them.
 	_ "github.com/PacketStream-LLC/mole/pkg/auth/providers"
 )
 
-// Server is the mole tower: a control-plane-only orchestration server. It hosts
-// a REST API (huma/fiber) for registration, listing and auth, plus per-agent
-// RPC websockets used to broker direct client<->client data connections (and,
-// in relayed mode, hand off to a server). The tower never carries tunnel
-// bytes.
+// Server is the mole tower, the control plane. It serves the REST API and the
+// per-agent RPC websockets that broker sessions, and never carries tunnel bytes.
 type Server struct {
 	cfg      config.TowerConfig
 	db       *gorm.DB
@@ -35,14 +32,11 @@ type Server struct {
 	hub      *hub
 	app      *fiber.App
 	resolver auth.Resolver
-	// providerName selects a registered provider; empty means fall back to the
-	// local provider.
+	// providerName selects a registered provider; empty means the local one.
 	providerName string
-	// activeProvider records which provider actually supplied the resolver and
-	// store, for reporting on /v1/info.
+	// activeProvider is the provider in use, reported on /v1/info.
 	activeProvider string
-	// provider is the constructed provider, kept so the auth endpoints can use its
-	// optional capabilities (password sign-in, method discovery).
+	// provider is kept for its optional capabilities (password sign-in, method discovery).
 	provider     auth.Provider
 	rpcTickets   ticketStore
 	rpcTicketTTL time.Duration
@@ -69,49 +63,33 @@ type Server struct {
 // Option configures a Server during construction.
 type Option func(*Server)
 
-// WithResolver injects a vendor-provided auth Resolver. When unset, the tower
-// falls back to the database-backed resolver in pkg/auth/local (the Token
-// table). Real deployments inject their own Resolver here (e.g. resolving an
-// owner from a X-Project-Id header) so mole core stays vendor-independent.
+// WithResolver injects an auth Resolver. The default is the database-backed one in
+// pkg/auth/local.
 func WithResolver(r auth.Resolver) Option {
 	return func(s *Server) { s.resolver = r }
 }
 
-// WithOwnership injects a vendor-provided ownership Store: the authority over
-// which resources belong to which owner. When unset, the tower keeps the relation
-// in its own database (owner_id columns).
-//
-// A vendor store is expected to be the same service that authorizes principals,
-// so the tower registers each resource with it on creation and then asks it
-// ownership questions. Pair it with WithResolver: the Resolver decides the owner
-// id, the Store records and enforces it.
+// WithOwnership injects the ownership Store that decides which resources belong to
+// which owner. The default keeps the relation in the tower's database.
 func WithOwnership(o ownership.Store) Option {
 	return func(s *Server) { s.own = o }
 }
 
-// WithProvider selects a registered auth provider by name, supplying both the
-// resolver and the ownership store as a matched pair.
-//
-// This is the normal way to choose a build line: the provider must be compiled in
-// (see pkg/auth/providers), and which providers are compiled in is controlled by
-// build tags. WithResolver and WithOwnership remain available for tests and
-// embedders that construct their own pieces directly; when combined, the explicit
-// options win.
+// WithProvider selects a compiled-in auth provider by name (see pkg/auth/providers).
+// WithResolver and WithOwnership win over it.
 func WithProvider(name string) Option {
 	return func(s *Server) { s.providerName = name }
 }
 
-// WithRPCTicketTTL overrides the short lifetime of registration-issued RPC tickets.
-// It is primarily useful for focused expiry tests; production uses 30 seconds.
+// WithRPCTicketTTL overrides the lifetime of registration-issued RPC tickets. The
+// default is 30 seconds.
 func WithRPCTicketTTL(ttl time.Duration) Option {
 	return func(s *Server) { s.rpcTicketTTL = ttl }
 }
 
 // New constructs a tower server, opening the database and running migrations.
 func New(cfg config.TowerConfig, opts ...Option) (*Server, error) {
-	// Reject a wildcard CORS origin rather than silently sending credentialed
-	// responses to any site. Browsers forbid "*" with credentials anyway, so this
-	// turns a confusing runtime failure into a clear startup error.
+	// The API is credentialed and browsers refuse "*" with credentials, so fail at startup.
 	for _, origin := range cfg.CORSOrigins {
 		if strings.TrimSpace(origin) == "*" {
 			return nil, fmt.Errorf("tower: cors_origins must list concrete origins, not \"*\": " +
@@ -119,19 +97,14 @@ func New(cfg config.TowerConfig, opts ...Option) (*Server, error) {
 		}
 	}
 
-	// Refuse a negative ephemeral timeout. It would put every lease in the past the
-	// moment it was issued, so ephemeral clients would be reaped as fast as they
-	// registered -- which presents as clients that will not stay connected, a very
-	// long way from the setting that caused it.
+	// A negative timeout would expire every lease as it is issued.
 	if cfg.Ephemeral < 0 {
 		return nil, fmt.Errorf("tower: ephemeral must not be negative (got %s): "+
 			"it would expire every lease before the client could renew it; use 0 to disable reaping",
 			cfg.Ephemeral)
 	}
 
-	// Validate the external URL at startup rather than serving a value agents cannot
-	// use. It is advertised for others to dial, so a malformed one is only discovered
-	// when somebody copies it and fails.
+	// The external URL is advertised for agents to dial, so a bad one fails here.
 	normalized, err := normalizeExternalURL(cfg.ExternalURL)
 	if err != nil {
 		return nil, err
@@ -163,21 +136,13 @@ func New(cfg config.TowerConfig, opts ...Option) (*Server, error) {
 		s.rpcTickets = &clusterTickets{c: s.cluster, ttl: s.rpcTicketTTL}
 	}
 
-	// Seed the configured admin account BEFORE building the provider.
-	//
-	// The order decides whether the seed token is armed at all: the provider arms it
-	// only when no admin exists, so an instance configured with both must already have
-	// its account by then. Doing this afterwards would leave the seed credential live
-	// on a deployment that was fully provisioned from the start.
-	//
-	// It runs against the local tables directly because there is no provider yet, and
-	// is skipped unless the local provider is the one being selected.
+	// The admin account is seeded before the provider is built: the provider arms the
+	// seed token only when no admin exists.
 	if err := seedAdminAccount(db, cfg, s.providerName); err != nil {
 		return nil, err
 	}
 
-	// Build the selected provider unless BOTH halves were injected directly, in
-	// which case there is nothing left for it to supply.
+	// A provider has nothing to supply when both halves were injected.
 	if s.resolver == nil || s.own == nil {
 		name := s.providerName
 		if name == "" {
@@ -221,14 +186,8 @@ func New(cfg config.TowerConfig, opts ...Option) (*Server, error) {
 	return s, nil
 }
 
-// normalizeExternalURL checks the configured external URL and strips any trailing
-// slash, so callers can join paths onto it without doubling one.
-//
-// Empty is valid and means "not configured": the UI falls back to the origin the
-// browser used, which is correct for the common single-name deployment. What is
-// rejected is a value that looks configured but cannot be dialed -- a missing scheme,
-// or a host that is only a bind. Those fail at the moment somebody copies the address
-// out of the UI, which is far from the mistake.
+// normalizeExternalURL validates the external URL and strips a trailing slash. Empty
+// means not configured: the UI then uses the origin the browser used.
 func normalizeExternalURL(raw string) (string, error) {
 	trimmed := strings.TrimSpace(raw)
 	if trimmed == "" {
@@ -245,8 +204,7 @@ func normalizeExternalURL(raw string) (string, error) {
 	if u.Host == "" {
 		return "", fmt.Errorf("tower: external_url %q names no host", raw)
 	}
-	// A bind is not an address. ":8080" or "0.0.0.0:8080" reaches nothing from
-	// elsewhere, and advertising it would hand agents a value that cannot work.
+	// A bind address such as 0.0.0.0:8080 reaches nothing from elsewhere.
 	if host := u.Hostname(); host == "" || host == "0.0.0.0" || host == "::" {
 		return "", fmt.Errorf("tower: external_url %q is a bind address, not a routable one: "+
 			"it must name the host agents actually reach this tower at", raw)
@@ -255,16 +213,8 @@ func normalizeExternalURL(raw string) (string, error) {
 	return u.String(), nil
 }
 
-// seedAdminAccount creates the configured initial admin account when absent.
-//
-// The seed TOKEN is not handled here: the provider owns it, holds it in memory, and
-// stops honouring it once an admin exists. Nothing about it is written to the
-// database, so there is nothing here to create or clean up.
-//
-// It is only meaningful for the local provider. A deployment backed by an external
-// identity service has no passwords for mole to seed, so it should leave these unset;
-// seeding is skipped rather than failing, because the tables a vendor deployment uses
-// may not exist.
+// seedAdminAccount creates the configured initial admin account when absent. Only
+// the local provider has passwords to seed.
 func seedAdminAccount(db *gorm.DB, cfg config.TowerConfig, providerName string) error {
 	name := providerName
 	if name == "" {
@@ -279,22 +229,19 @@ func seedAdminAccount(db *gorm.DB, cfg config.TowerConfig, providerName string) 
 	if cfg.BootstrapAdmin == "" || cfg.BootstrapAdminPassword == "" {
 		return nil
 	}
-	// Migrate first: this runs before the provider is built, so the account tables
-	// may not exist yet. Migration is idempotent, and the provider runs it again.
+	// The provider is not built yet, so its tables may not exist. Migration is idempotent.
 	if err := local.Migrate(db); err != nil {
 		return err
 	}
-	// EnsureUser leaves an existing account's password alone, so a restart never
-	// silently resets a password the operator has since changed.
+	// EnsureUser leaves an existing account's password alone, so a restart does not
+	// reset it.
 	_, err := local.EnsureUser(db, cfg.BootstrapAdmin, cfg.BootstrapAdminPassword, true)
 	return err
 }
 
-// Listen starts serving on the configured address. It blocks until the server
-// stops.
+// Listen serves on the configured address and blocks until the server stops.
 func (s *Server) Listen() error {
-	// Announce the kill switch. It makes tunnels stop working by design, so an
-	// operator reading "no path" in a consumer's log needs this in the tower's.
+	// Tunnels fail by design under the kill switch, so the tower's log says it is on.
 	if s.cfg.DisableRelay {
 		logs.Warnf("the relayed path is administratively disabled: relayed tunnels are " +
 			"refused and \"direct\" tunnels have no fallback when ICE cannot negotiate")
@@ -316,8 +263,8 @@ func (s *Server) Listen() error {
 	if !s.cfg.ProxyProtocol {
 		return s.app.Listen(s.cfg.Listen, listenCfg)
 	}
-	// Behind an L4 load balancer every connection opens with a PROXY header, which
-	// names the client the request log and anything reading c.IP() should see.
+	// Behind an L4 load balancer every connection opens with a PROXY header naming the
+	// real client.
 	ln, err := net.Listen("tcp", s.cfg.Listen)
 	if err != nil {
 		return err
@@ -325,11 +272,11 @@ func (s *Server) Listen() error {
 	return s.app.Listener(transport.RequireProxyHeaders(ln), listenCfg)
 }
 
-// Shutdown gracefully stops the server and waits for its background reaper.
+// Shutdown gracefully stops the server and its background work.
 func (s *Server) Shutdown(ctx context.Context) error {
 	waits := s.stopBackground()
-	// The RPC sockets are hijacked, so shutting the HTTP server down leaves them open;
-	// close them so every agent learns the tower went away and can rejoin another.
+	// The RPC sockets are hijacked and survive the HTTP shutdown; closing them lets
+	// agents rejoin another tower.
 	s.hub.disconnectAll()
 	err := s.app.ShutdownWithContext(ctx)
 	if s.cluster != nil {
@@ -348,7 +295,7 @@ func (s *Server) Shutdown(ctx context.Context) error {
 	return err
 }
 
-// stopBackground cancels the reaper and the rebalancer, returning what to wait on.
+// stopBackground cancels the background loops and returns what to wait on.
 func (s *Server) stopBackground() []chan struct{} {
 	s.lifecycleMu.Lock()
 	defer s.lifecycleMu.Unlock()
@@ -365,8 +312,7 @@ func (s *Server) stopBackground() []chan struct{} {
 			waits = append(waits, bg.done)
 		}
 	}
-	// Traffic goes last and is waited on like the rest, so what is buffered is written
-	// before the process exits.
+	// Traffic is waited on like the rest, so buffered samples are written before exit.
 	if s.traffic != nil {
 		done := make(chan struct{})
 		go func() {

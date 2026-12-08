@@ -34,13 +34,8 @@ func startClusterTowers(t *testing.T, token string, n int) []string {
 	return urls
 }
 
-// TestClusterBrokersAcrossTowers is the reason towers cluster: the agents of one
-// session are spread over different towers, and the session still connects.
-//
-// The server is connected to tower A, the exporting client to tower B. The exporter
-// can only attach through B asking A's server to expect it, and a consumer on either
-// tower can only be brokered by its tower offering the session to a server or client
-// held by the other one.
+// TestClusterBrokersAcrossTowers connects a session whose agents are on different towers:
+// the server on tower A, the exporting client on tower B.
 func TestClusterBrokersAcrossTowers(t *testing.T) {
 	t.Parallel()
 	const token = "test-token"
@@ -69,9 +64,8 @@ func TestClusterBrokersAcrossTowers(t *testing.T) {
 	}
 }
 
-// TestClusterAgreesOnWhoIsConnected pins the symptom that started this: with two
-// towers, a server connected to one was reported offline by the other, and which one
-// answered decided what an operator saw.
+// TestClusterAgreesOnWhoIsConnected checks that a server connected to one tower is
+// reported online by the other.
 func TestClusterAgreesOnWhoIsConnected(t *testing.T) {
 	t.Parallel()
 	const token = "test-token"
@@ -110,9 +104,9 @@ func TestClusterAgreesOnWhoIsConnected(t *testing.T) {
 	}
 }
 
-// roundRobin is a TCP load balancer in front of the towers, as a Kubernetes Service is:
-// every connection goes to the next tower in turn, so one agent's registration and its
-// RPC socket, or two agents of one session, land on different towers.
+// roundRobin is a TCP load balancer in front of the towers, as a Kubernetes Service is.
+// Each connection goes to the next tower, so one agent's registration and its RPC socket
+// land on different towers.
 func roundRobin(t *testing.T, towerURLs []string) string {
 	t.Helper()
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
@@ -143,10 +137,9 @@ func roundRobin(t *testing.T, towerURLs []string) string {
 	return "http://" + ln.Addr().String()
 }
 
-// TestClusterBehindALoadBalancer runs a whole relayed session with every agent talking
-// to the towers through one round-robin address, the way they reach a tower deployment
-// with several replicas. An RPC ticket issued by one tower is redeemed on another, and
-// the server, the exporter and the consumer end up spread over both.
+// TestClusterBehindALoadBalancer runs a relayed session with every agent reaching the
+// towers through one round-robin address, so an RPC ticket issued by one tower is
+// redeemed on another.
 func TestClusterBehindALoadBalancer(t *testing.T) {
 	t.Parallel()
 	const token = "test-token"
@@ -174,9 +167,8 @@ func TestClusterBehindALoadBalancer(t *testing.T) {
 }
 
 // TestClusterAttributesTrafficAcrossTowers brokers a session on one tower while the
-// server carrying it reports to the other. The reporting tower only knows who the
-// consumer was from the session the brokering tower recorded, so the consumer showing
-// up in the statistics means that record crossed between them.
+// server carrying it reports to the other. The consumer appearing in the statistics means
+// the session record crossed between them.
 func TestClusterAttributesTrafficAcrossTowers(t *testing.T) {
 	t.Parallel()
 	const token = "test-token"

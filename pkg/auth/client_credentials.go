@@ -11,9 +11,8 @@ import (
 	"golang.org/x/oauth2/clientcredentials"
 )
 
-// ClientCredentials is an OAuth2 client-credentials (M2M) sign-in to the tower, for
-// a machine that has no user to sign in: a mole-server, or a program dialing tunnels
-// through molesdk.
+// ClientCredentials is an OAuth2 client-credentials sign-in to the tower, for a
+// machine with no user: a mole-server, or a program using molesdk.
 type ClientCredentials struct {
 	TokenURL     string
 	ClientID     string

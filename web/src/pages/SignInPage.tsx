@@ -17,14 +17,9 @@ import {
 import { Input } from "@/components/ui/input";
 import { Spinner } from "@/components/ui/spinner";
 
-// SignInPage offers whichever sign-ins this deployment actually supports: a
-// username and password when the tower owns its accounts, OAuth2 when an issuer was
-// configured into the build, and a pasted token as the always-available fallback for
-// agents and break-glass access.
-//
-// The password form is gated on /v1/auth/methods rather than on a build-time flag,
-// because it is a property of the TOWER, not of this bundle: the same UI is served by
-// a local tower and by one backed by an external issuer.
+// SignInPage offers the sign-ins this tower reports on /v1/auth/methods: username and
+// password when it owns its accounts, OAuth2 when it advertises a client, and a pasted
+// token as the fallback for agents and break-glass access.
 export function SignInPage() {
   const {
     oidcEnabled,
@@ -103,8 +98,7 @@ export function SignInPage() {
               )}
 
               {/* A token is only tested when a request uses it, so a bad one lands here
-                  afterwards. Saying so is the difference between "my token is wrong" and
-                  "this console is broken". */}
+                  afterwards. */}
               {!error && rejected && (
                 <Alert variant="destructive">
                   <TriangleAlertIcon />
@@ -158,8 +152,7 @@ export function SignInPage() {
                 </Button>
               )}
 
-              {/* A token is the break-glass path, so it is available but not the thing a
-                  human reaches for first. It stays collapsed until asked for. */}
+              {/* The token is the break-glass path, so it stays collapsed until asked for. */}
               {showToken ? (
                 <>
                   <FieldSeparator>tower token</FieldSeparator>

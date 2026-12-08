@@ -7,8 +7,7 @@ import (
 	"gorm.io/gorm"
 )
 
-// Migrate creates this package's tables. It is idempotent, so callers that cannot
-// know whether another has already run it may call it freely.
+// Migrate creates this package's tables. It is idempotent.
 func Migrate(db *gorm.DB) error {
 	if err := db.AutoMigrate(&Token{}, &User{}, &Session{}); err != nil {
 		return fmt.Errorf("local: migrate: %w", err)
@@ -16,19 +15,12 @@ func Migrate(db *gorm.DB) error {
 	return nil
 }
 
-// OpenDB opens the tower's database and migrates only this package's tables.
-//
-// It exists so account administration can run without starting a tower: creating the
-// first account has to be possible before any credential exists, which rules out
-// doing it over the authenticated API.
-//
-// The engine is taken from the DSN, so the CLI reaches the same database the tower
-// uses whichever engine backs it.
+// OpenDB opens the tower's database and migrates only this package's tables, so
+// accounts can be administered without a running tower.
 func OpenDB(dsn string) (*gorm.DB, error) {
 	db, err := database.Open(dsn)
 	if err != nil {
-		// The DSN is not included: it can carry a password now that this accepts
-		// server engines.
+		// The DSN is left out of the error: it can carry a password.
 		return nil, err
 	}
 	if err := db.AutoMigrate(&Token{}, &User{}, &Session{}); err != nil {

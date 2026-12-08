@@ -1,19 +1,6 @@
-// Package client implements the mole client agent: the single edge role. A client
-// signs in to the tower, MAY export local services as tunnels, and can connect to
-// tunnels it owns (consumption is provided by pkg/molesdk).
-//
-// A client NEVER LISTENS. It has no listen address and no configuration that would
-// give it one, because an edge agent -- behind NAT, in a container, on a laptop -- has
-// no port anyone could reach. Everything is a dial OUT:
-//
-//   - to the tower, for its RPC/signaling channel;
-//   - to a server, holding that session open so the server can open streams back
-//     down it whenever a consumer arrives (the always-available path);
-//   - and, for a tunnel in "direct" mode, out to the tower's signaling channel so ICE
-//     can negotiate a peer-to-peer path with the consumer, leaving the server out of
-//     the byte path.
-//
-// The tower never carries tunnel bytes in either case.
+// Package client implements the mole client agent, the edge role. A client signs in to
+// the tower and may export local services as tunnels. It never listens: it dials the
+// tower and a server, and answers peer-to-peer offers for tunnels in "direct" mode.
 package client
 
 import (
@@ -42,48 +29,40 @@ type Client struct {
 	rest  *towerclient.REST
 	id    string
 
-	// tunnelTargets maps tunnel_id -> local target address. It is the client's view of
-	// the assignment the TOWER holds, replaced wholesale when that changes.
-	//
-	// Guarded by targetMu because the tower may push a new assignment at any time
-	// while inbound streams are being authorized against it.
+	// tunnelTargets maps tunnel_id -> local target address. It mirrors the assignment the
+	// tower holds and is replaced wholesale when that changes. The tower may push a new
+	// assignment while inbound streams are being authorized, hence targetMu.
 	targetMu      sync.RWMutex
 	tunnelTargets map[string]string
-	// tunnelProxyProtocol maps tunnel_id -> the PROXY protocol version its target is
-	// sent, for the tunnels that have one. Replaced with tunnelTargets.
+	// tunnelProxyProtocol maps tunnel_id -> the PROXY protocol version its target is sent,
+	// for the tunnels that have one.
 	tunnelProxyProtocol map[string]protocol.ProxyProtocolVersion
-	// attached is the server id this client currently holds a session to, or empty.
-	// Guarded by targetMu alongside the targets, since a pushed assignment reads both.
+	// attached is the server id this client holds a session to, or empty.
 	attached        string
 	attachedSession transport.Session
-	// attachedDetach is closed when the tower evicts this client from the server it is
-	// attached to, telling the attach loop to move without dropping the session.
+	// attachedDetach is closed when the tower evicts this client from its server, telling
+	// the attach loop to move without dropping the session.
 	attachedDetach chan struct{}
-	// moveTo is the server the tower asked this client to move to when it evicted it,
-	// taken by the next attach. Empty lets the client pick for itself.
+	// moveTo is the server the tower asked this client to move to. Empty lets the client
+	// pick for itself.
 	moveTo string
-	// attachSeq advances each time the tower confirms an attachment, which is what an
-	// evicted session waits on before letting go: until then the tower may still be
-	// brokering this client's tunnels to the old server.
+	// attachSeq advances each time the tower confirms an attachment. An evicted session
+	// waits on it before letting go, because until then the tower may still broker this
+	// client's tunnels to the old server.
 	attachSeq atomic.Uint64
 
-	// tickets guards brokered sessions awaiting an inbound stream.
+	// ticketMu guards brokered sessions awaiting an inbound stream.
 	ticketMu sync.Mutex
 	tickets  map[string]ticket // ticket -> session info
 
-	// exportNudge asks the export directory to reconcile now rather than at its next
-	// tick, so a tunnel this client just learned about gets a socket immediately.
-	//
-	// Buffered and dropped when full: it carries no information beyond "something
-	// changed", so a pending nudge already says everything a second one would.
+	// exportNudge asks the export directory to reconcile now instead of at its next tick.
+	// It is buffered and a send is dropped when full, since one pending nudge is enough.
 	exportNudge chan struct{}
-	// exportInterval overrides the export directory's reconcile interval. Tests set it
-	// to observe a reconcile without waiting out the production interval.
+	// exportInterval overrides the export directory's reconcile interval, for tests.
 	exportInterval time.Duration
 
-	// p2p answers peer-to-peer (WebRTC) offers for "direct" tunnels. It binds no
-	// port and holds no address: it watches the signaling channel. Nil when WebRTC
-	// is disabled or could not open, in which case those tunnels fall back to the
+	// p2p answers peer-to-peer (WebRTC) offers for "direct" tunnels over the signaling
+	// channel. Nil when WebRTC is disabled or could not open; those tunnels then use the
 	// server.
 	p2p transport.Listener
 }
@@ -97,9 +76,8 @@ type ticket struct {
 	trustOrigin bool
 }
 
-// attachAuthTimeout bounds waiting for the tower to authorize an attachment. The tower
-// itself waits for the server to acknowledge, so this has to exceed that; exceeding it
-// means the tower or the server is wedged, and retrying is the right answer.
+// attachAuthTimeout has to exceed the tower's own wait for the server to acknowledge
+// an attachment.
 const attachAuthTimeout = 30 * time.Second
 
 // New creates an exporting client from config, authorizing tower requests with a
@@ -123,66 +101,48 @@ func NewWithAuthorizer(cfg config.ClientConfig, authorize auth.AuthorizeHook) *C
 
 // Run registers the client, connects its RPC channel, attaches to a server and blocks
 // until ctx is cancelled.
-//
-// Note what is absent: nothing binds a port. Every step here is an outbound dial.
 func (c *Client) Run(ctx context.Context) error {
-	// 1. Register to obtain this agent's id. Signaling addresses this client BY that
-	// id, so it has to exist before anything can negotiate.
+	// Signaling addresses this client by its id, so register before anything negotiates.
 	if err := c.register(ctx); err != nil {
 		return err
 	}
 	defer c.agent.Close()
-	// A clean shutdown is the only kind that can announce anything, and it can arrive
-	// at any step from here on -- including while the RPC is still opening. An
-	// ephemeral client removes its own row then. A dropped RPC with ctx still live is
-	// most likely the tower deleting this client, so asking again would only 404.
+	// An ephemeral client removes its own row on a clean shutdown, which can arrive at any
+	// step from here on. A dropped RPC with ctx still live most likely means the tower
+	// deleted this client, so the delete is skipped then.
 	defer func() {
 		if ctx.Err() != nil {
 			c.deleteIfEphemeral()
 		}
 	}()
 
-	// 2. Start answering peer-to-peer offers, if enabled. This happens BEFORE the hello
-	// so the capability can be reported in it: the tower needs to know whether a
-	// "direct" session can be brokered here at all, and brokering one to a client that
-	// will not answer costs the consumer a full ICE timeout before it falls back.
-	//
-	// It binds nothing. Failure only costs the optimization, so it is not fatal --
-	// those tunnels are still served over the server.
+	// Start the peer-to-peer listener before the hello so the capability is reported in
+	// it. Brokering a "direct" session to a client that will not answer costs the consumer
+	// a full ICE timeout. Failure is not fatal: those tunnels are served over the server.
 	peerToPeer := false
 	if !c.cfg.DisableWebRTC {
 		peerToPeer = c.serveP2P(ctx) == nil
 	}
 
-	// 3. Open the RPC channel. A client reports no endpoints -- it has no address --
-	// but does report what it can dial and whether it answers peer-to-peer offers.
-	// Signaling rides this socket, so it only starts carrying messages once Open
-	// returns. The listener above is already watching its subscription and picks up
-	// offers as soon as they can arrive.
+	// A client reports no endpoints, only what it can dial and whether it answers
+	// peer-to-peer offers. Signaling rides this socket.
 	if err := c.agent.Open(ctx, towerclient.HelloInfo{PeerToPeer: peerToPeer}, c.pushHandlers()); err != nil {
 		return err
 	}
 
-	// 4. Dial a server and hold that session open, serving the streams it opens back
-	// down. This is what makes the tunnel reachable at all, so it runs for the
-	// client's whole lifetime and reconnects on its own.
+	// Hold a session to a server for the client's whole lifetime. The server opens streams
+	// back down it, which is what makes the tunnels reachable.
 	go c.serveServer(ctx)
 
-	// 5. If configured, maintain the export directory: one Unix socket per tunnel this
-	// client can REACH, which is how other tunnels are consumed from this machine. It
-	// is the daemon's job because the socket has to outlive any single command; see
-	// export.go.
+	// The export directory holds one Unix socket per tunnel this client can reach. The
+	// daemon maintains it because a socket has to outlive any single command.
 	if c.cfg.ExportsEnabled() {
 		go c.runAutoExport(ctx)
 	}
 
-	// 6. Run until the context ends, reconnecting whenever the RPC drops.
-	//
-	// A tower restarting for a deploy drops every client at once, and the session to
-	// the server, the tunnels and the export directory all outlive that, so only the
-	// channel is reopened. A deleted client is told apart by the tower refusing its id
-	// on the way back in: then the run ends, so an operator's delete still stops it
-	// rather than leaving it to carry on against an identity that no longer exists.
+	// Reopen the RPC channel whenever it drops. The server session, the tunnels and the
+	// export directory outlive a tower restart. A deleted client has its id refused on the
+	// way back in, and the run ends.
 	for {
 		select {
 		case <-ctx.Done():
@@ -199,8 +159,7 @@ func (c *Client) Run(ctx context.Context) error {
 			}
 			return fmt.Errorf("rpc connection closed: %w", err)
 		}
-		// The registration brought back the current assignment, and a restarted tower
-		// has lost which server holds this client's session until it is told again.
+		// A restarted tower has lost which server holds this client's session.
 		c.replaceTargets(c.agent.Assignment())
 		if srv := c.attachedServer(); srv != "" {
 			if err := c.attach(srv); err != nil {
@@ -211,15 +170,9 @@ func (c *Client) Run(ctx context.Context) error {
 	}
 }
 
-// deleteIfEphemeral removes this client's own identity, for a client that is not coming
-// back.
-//
-// It runs on a fresh context: the one that ended is cancelled, and a cancelled context
-// cannot carry the request that does the cleaning up.
-//
-// Failure is reported and not returned. The process is stopping either way, and a row
-// left behind is untidy rather than broken -- whereas a non-zero exit for it would make
-// a container that shut down correctly look like it had failed.
+// deleteIfEphemeral removes this client's own row on shutdown. It uses a fresh context
+// because the run's is already cancelled. Failure is logged and not returned, so a
+// leftover row does not turn a clean exit into a non-zero one.
 func (c *Client) deleteIfEphemeral() {
 	if !c.cfg.Ephemeral || c.id == "" {
 		return
@@ -235,18 +188,13 @@ func (c *Client) deleteIfEphemeral() {
 	logs.Debugf("removed this ephemeral client (%s) from the tower", c.id)
 }
 
-// ephemeralDeleteTimeout bounds the shutdown attempt to remove this client's own row.
-// Short on purpose: a slow or unreachable tower must not hold up an exit, and the row
-// being left behind is the lesser problem.
+// ephemeralDeleteTimeout is short so a slow or unreachable tower does not hold up an
+// exit.
 const ephemeralDeleteTimeout = 5 * time.Second
 
-// register signs in through the shared agent core, which recovers from a stored id
-// the tower no longer honours by asking for a fresh one. The tunnels assigned to the
-// OLD id are not inherited: an operator deleted that client, and silently adopting
-// another identity's assignment would be worse.
-//
-// The targets come from the TOWER's answer. It is the single source of truth for
-// which tunnels this client serves and where each points.
+// register signs in through the shared agent core. When the tower no longer honours
+// the stored id it issues a fresh one, and the tunnels of the old id are not inherited.
+// The targets come from the tower's answer.
 func (c *Client) register(ctx context.Context) error {
 	a, err := agent.Register(ctx, agent.Config{
 		TowerURL:   c.cfg.TowerURL,
@@ -281,7 +229,7 @@ func (c *Client) replaceTargets(tunnels []protocol.TunnelAssignment) {
 	c.targetMu.Unlock()
 }
 
-// requestAttach asks the tower to authorize attaching to a server, returning the
+// requestAttach asks the tower to authorize attaching to a server and returns the
 // one-time token to present on the attach handshake.
 func (c *Client) requestAttach(ctx context.Context, serverID string) (string, error) {
 	ctx, cancel := context.WithTimeout(ctx, attachAuthTimeout)
@@ -298,12 +246,8 @@ func (c *Client) requestAttach(ctx context.Context, serverID string) (string, er
 	return resp.Token, nil
 }
 
-// attach tells the tower which server this client is holding an open session to, so
-// consumers can be brokered to that server. An empty serverID withdraws it.
-//
-// This replaces advertising an endpoint. There is no address to advertise: what makes
-// the client reachable is the session it dialed and is holding, and the server on the
-// far end of it.
+// attach tells the tower which server this client holds a session to, so consumers
+// can be brokered to that server. An empty serverID withdraws it.
 func (c *Client) attach(serverID string) error {
 	return c.agent.Send(protocol.MsgAttach, protocol.AttachPayload{
 		ServerID: serverID,
@@ -311,7 +255,6 @@ func (c *Client) attach(serverID string) error {
 	})
 }
 
-// tunnelIDs lists the tunnels this client serves.
 func (c *Client) tunnelIDs() []string {
 	c.targetMu.RLock()
 	defer c.targetMu.RUnlock()
@@ -322,7 +265,6 @@ func (c *Client) tunnelIDs() []string {
 	return out
 }
 
-// targetFor returns the local address a tunnel points at.
 func (c *Client) targetFor(tunnelID string) (string, bool) {
 	c.targetMu.RLock()
 	defer c.targetMu.RUnlock()
@@ -338,20 +280,16 @@ func (c *Client) proxyProtocolFor(tunnelID string) protocol.ProxyProtocolVersion
 	return c.tunnelProxyProtocol[tunnelID]
 }
 
-// attachedServer returns the server holding this client's session, or empty.
 func (c *Client) attachedServer() string {
 	c.targetMu.RLock()
 	defer c.targetMu.RUnlock()
 	return c.attached
 }
 
-// pushHandlers routes tower-pushed RPC messages.
-//
-// A broker offer reaches this client only for a peer-to-peer session, where it is the
-// side that answers. Relayed sessions are offered to the SERVER instead, and arrive
-// here as a plain stream on the held session -- which is why recording the ticket is
-// all this has to do in either case. The RPC layer acknowledges the offer once the
-// handler returns, so the ticket is recorded before the tower releases the consumer.
+// pushHandlers routes tower-pushed RPC messages. A broker offer arrives here only for
+// a peer-to-peer session; relayed sessions are offered to the server. The RPC layer
+// acknowledges the offer once the handler returns, so the ticket is recorded before
+// the tower releases the consumer.
 func (c *Client) pushHandlers() towerclient.Handlers {
 	h := towerclient.Handlers{}
 	towerclient.On(h, protocol.MsgBrokerOffer, c.recordTicket)
@@ -390,13 +328,10 @@ func (c *Client) clearAttachedSession(session transport.Session) {
 	c.targetMu.Unlock()
 }
 
-// evictServer moves this client off a server: one being taken out of service, or one
-// carrying more than its share while target, a less loaded server, carries less.
-//
-// It does not close the session. The attach loop re-attaches elsewhere first and only
-// then lets the old session go, and even then leaves it open: streams already flowing
-// through it finish, and the server closes it once it has drained. Closing here would
-// cut those streams and leave the tunnel unbrokerable until the new attachment landed.
+// evictServer moves this client off a server that is draining or overloaded, to target
+// when one is named. It does not close the session: the attach loop re-attaches
+// elsewhere first, streams already flowing finish, and the server closes the session
+// once it has drained.
 func (c *Client) evictServer(serverID, target string) {
 	c.targetMu.Lock()
 	defer c.targetMu.Unlock()
@@ -413,7 +348,7 @@ func (c *Client) evictServer(serverID, target string) {
 	c.attachedDetach = nil
 }
 
-// takeMoveTo returns and clears the server the tower last asked this client to move to.
+// takeMoveTo returns and clears moveTo.
 func (c *Client) takeMoveTo() string {
 	c.targetMu.Lock()
 	defer c.targetMu.Unlock()
@@ -422,32 +357,21 @@ func (c *Client) takeMoveTo() string {
 	return target
 }
 
-// applyAssignment replaces this client's served tunnels with the tower's.
-//
-// Wholesale, not merged: the tower is the single source of truth, so the set it sends
-// IS the set to serve. Merging would let a tunnel the tower no longer holds keep
-// serving here, which is the divergence this design exists to avoid.
-//
-// The client re-attaches afterwards so the server it holds a session to learns the new
-// tunnel list; without that a freshly defined tunnel exists everywhere except in the
-// path that could carry it.
+// applyAssignment replaces this client's served tunnels with the tower's. It replaces
+// and does not merge, so a tunnel the tower dropped stops being served. It then
+// re-attaches so the server holding the session learns the new tunnel list.
 func (c *Client) applyAssignment(tunnels []protocol.TunnelAssignment) {
 	c.replaceTargets(tunnels)
 
-	// Re-announce to whichever server is holding this client's session. An error is
-	// not actionable here: the attach loop reconnects on its own, and the next
+	// An error is not actionable here: the attach loop reconnects on its own, and the next
 	// registration carries the same assignment.
 	if serverID := c.attachedServer(); serverID != "" {
 		_ = c.attach(serverID)
 	}
 
-	// The set of tunnels changed, which is the one thing the export directory is
-	// reconciling against, so act on it now instead of at the next tick.
 	c.nudgeExport()
 }
 
-// nudgeExport asks the export directory to reconcile, without blocking if one is
-// already pending.
 func (c *Client) nudgeExport() {
 	select {
 	case c.exportNudge <- struct{}{}:
@@ -455,20 +379,10 @@ func (c *Client) nudgeExport() {
 	}
 }
 
-// authorizeStream decides whether to serve an inbound stream, returning the local
-// target.
-//
-// Who checked the ticket depends on which path the stream arrived over, so this cannot
-// be one rule:
-//
-//   - relayed: the tower pushed its offer to the SERVER, which validated the ticket
-//     before opening this stream. The exporting client never received that offer, so it
-//     has no ticket to compare against and requiring one would reject every relayed
-//     stream. What it authorizes instead is the tunnel: the stream arrived on a session
-//     this client dialed and holds to a server the tower named, and it will only ever
-//     serve a tunnel it actually exports.
-//   - peer-to-peer: the tower pushed the offer to THIS client, so it holds the ticket
-//     and checks it. There is no server in between to have done it.
+// authorizeStream decides whether to serve an inbound stream and returns the local
+// target. A relayed stream had its ticket checked by the server, which is the only
+// party the tower sent that offer to, so only the tunnel is checked here. A
+// peer-to-peer stream has no server in between, so this client checks the ticket.
 func (c *Client) authorizeStream(hello protocol.StreamHello, relayed bool) (string, bool) {
 	if !relayed {
 		return c.validateTicket(hello.Ticket, hello.TunnelID)
@@ -476,14 +390,12 @@ func (c *Client) authorizeStream(hello protocol.StreamHello, relayed bool) (stri
 	return c.targetFor(hello.TunnelID)
 }
 
-// ticketTrustsOrigin reports whether a ticket lets its consumer name the end user.
 func (c *Client) ticketTrustsOrigin(t string) bool {
 	c.ticketMu.Lock()
 	defer c.ticketMu.Unlock()
 	return c.tickets[t].trustOrigin
 }
 
-// validateTicket consumes a ticket for a tunnel, returning the local target.
 func (c *Client) validateTicket(t, tunnelID string) (string, bool) {
 	c.ticketMu.Lock()
 	defer c.ticketMu.Unlock()
@@ -491,12 +403,10 @@ func (c *Client) validateTicket(t, tunnelID string) (string, bool) {
 	if !ok || tk.tunnelID != tunnelID || time.Now().After(tk.expires) {
 		return "", false
 	}
-	// Tickets are single-use across sessions but a session may open multiple
-	// streams, so we keep it until expiry rather than deleting on first use.
+	// The ticket is kept until expiry because one session may open several streams.
 	return c.targetFor(tunnelID)
 }
 
-// dialLocal connects to the client-local service for a tunnel.
 func dialLocal(target string) (net.Conn, error) {
 	return net.DialTimeout("tcp", target, 10*time.Second)
 }

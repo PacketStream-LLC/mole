@@ -103,8 +103,6 @@ func newTrafficCmd() *cobra.Command {
 	return cmd
 }
 
-// printTraffic renders a traffic response as a table: the bucket if stepped, the
-// grouped columns, then the sums.
 func printTraffic(cmd *cobra.Command, resp protocol.TrafficResponse) {
 	out := cmd.OutOrStdout()
 	if len(resp.Rows) == 0 {
@@ -173,8 +171,7 @@ func trafficDim(r protocol.TrafficRow, dim string) string {
 	return ""
 }
 
-// orDash shows an empty group value -- traffic the tower could not attribute -- as a
-// dash rather than a blank column.
+// orDash shows an empty group value, traffic the tower could not attribute, as a dash.
 func orDash(s string) string {
 	if s == "" {
 		return "-"
@@ -182,7 +179,6 @@ func orDash(s string) string {
 	return s
 }
 
-// formatBytes renders a byte count in binary units.
 func formatBytes(n uint64) string {
 	const unit = 1024
 	if n < unit {

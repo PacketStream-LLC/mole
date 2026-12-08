@@ -10,13 +10,8 @@ import {
 } from "@/components/ui/dropdown-menu";
 
 /**
- * RowActions keeps a row's destructive action in reach and folds the rest behind a
- * menu at narrow widths.
- *
- * Three side-by-side buttons per row become three stacked full-width buttons on a
- * phone, which turns the actions into the loudest thing on a page whose job is to
- * show state. The folded ones are secondary by definition: they are the actions a
- * reader is not there to take.
+ * RowActions keeps a row's destructive action in reach and folds the rest behind a menu
+ * at narrow widths, where stacked buttons would dominate the page.
  */
 export function RowActions({
   primary,

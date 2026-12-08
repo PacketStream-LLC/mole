@@ -2,9 +2,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { api, unwrap, unwrapEmpty } from "./client";
 
-// Query keys are namespaced per resource so a mutation can invalidate exactly what
-// it changed. Deleting a client also affects tunnels, which is why those
-// invalidations are grouped rather than targeted.
+// Keys are per resource so a mutation invalidates only what it changed.
 const keys = {
   info: ["info"] as const,
   clients: (q: string) => ["clients", q] as const,
@@ -24,9 +22,8 @@ export function useTowerInfo() {
 }
 
 /**
- * useAuthMethods reports how this tower expects callers to authenticate. Unlike
- * /v1/info it is public, so the sign-in page can adapt BEFORE any credential
- * exists -- which is the whole point of asking.
+ * useAuthMethods reports how this tower expects callers to authenticate. The endpoint is
+ * public, so the sign-in page can call it before any credential exists.
  */
 export function useAuthMethods() {
   return useQuery({
@@ -130,12 +127,8 @@ export function useDeleteTunnel() {
 }
 
 /**
- * useCreateTunnel defines a tunnel on a client.
- *
- * The tower is the single source of truth for tunnels, so this is the same write a
- * client makes when it reports one: the row lands in the tower, and the tower pushes
- * the assignment to the client, which then serves it. The client needs no local
- * configuration for a tunnel created here.
+ * useCreateTunnel defines a tunnel on a client. The tower pushes the assignment to the
+ * client, which needs no local configuration for it.
  */
 export function useCreateTunnel() {
   const qc = useQueryClient();
@@ -173,11 +166,8 @@ export function useUpdateTunnel() {
 }
 
 /**
- * useTunnel reads a single tunnel, including its target.
- *
- * The list endpoint deliberately omits the target -- that shape is what consumers
- * receive. Editing one means seeing where it points, so the edit form reads the tunnel
- * on its own rather than the list carrying a field most callers must not have.
+ * useTunnelConfig reads a single tunnel, including its target, which the list endpoint
+ * omits because consumers must not see it.
  */
 export function useTunnelConfig(id: string | null) {
   return useQuery({
@@ -192,9 +182,8 @@ export function useTunnelConfig(id: string | null) {
 
 // --- local accounts ---
 //
-// These only work on a tower whose provider owns its accounts; /v1/info reports
-// that as user_management, and the Users page is gated on it. The endpoints answer
-// 501 elsewhere, so the query is not even attempted.
+// These endpoints answer 501 unless /v1/info reports user_management, and the Users page
+// is gated on it.
 
 export function useUsers(enabled = true) {
   return useQuery({
@@ -240,12 +229,9 @@ export function useSetUserPassword() {
 
 // --- agent tokens ---
 //
-// A server is not a person and cannot sign in, so it authenticates with a long-lived
-// token. Minting one per server is what makes a credential revocable on its own, and it
-// is what a deployment needs in order to stop reusing the seed token.
-//
-// A token's VALUE comes back from the create call and nowhere else. /v1/info reports
-// token_management, and the page is gated on it; the endpoints answer 501 elsewhere.
+// A server cannot sign in, so it authenticates with a long-lived token. The value comes
+// back from the create call only. The endpoints answer 501 unless /v1/info reports
+// token_management, and the page is gated on it.
 
 export function useTokens(enabled = true) {
   return useQuery({

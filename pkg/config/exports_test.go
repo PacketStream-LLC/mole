@@ -1,10 +1,6 @@
 package config
 
 // Naming an export directory is what enables exporting.
-//
-// The alternative accepted --export-dir, exported nothing, and said nothing about why:
-// the daemon started, printed an ordinary line, and left no sockets and no directory. A
-// setting that is silently ignored is worse than one that does not exist.
 
 import "testing"
 

@@ -2,8 +2,7 @@
 go.work
 go.work.sum
 
-# Local state and build output: never wanted in an image, and copying them would also
-# bust the layer cache on every run.
+# Local state and build output; copying them would bust the layer cache on every run.
 *.db
 *.db-journal
 *.sqlite
@@ -15,9 +14,8 @@ server-data/
 web/node_modules/
 web/dist/
 
-# Locally staged embed assets (scripts/build-ui). The image builds the UI in its own
-# stage and copies the result into this path, so shipping a developer's copy would
-# only bust the layer cache and risk embedding stale bundles.
+# Locally staged embed assets (scripts/build-ui). The image builds its own, and a
+# developer's copy could embed stale bundles.
 pkg/tower/webui/dist/
 
 .git/

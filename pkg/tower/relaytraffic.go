@@ -1,12 +1,9 @@
 package tower
 
-// Relayed-traffic statistics.
-//
-// Servers report what they relayed per session (see internal/server/traffic.go). The
-// tower does not take a server's word for who a session belongs to: it remembers every
-// relayed session it brokers, and attributes a report to the tunnel, exporter and
-// consumer IT recorded, after checking that the reporting server is one it put in that
-// session's path. What a server contributes is the byte counts.
+// Relayed-traffic statistics. Servers report byte counts per session (see
+// internal/server/traffic.go). Who a session belongs to comes from the tower's own
+// record of what it brokered, checked against the reporting server's place in that
+// session's path.
 
 import (
 	"context"
@@ -26,17 +23,14 @@ import (
 	"gorm.io/gorm"
 )
 
-// relayedSessionIdle is how long the tower remembers a relayed session it has not
-// heard a report for. Servers report every few seconds while a session carries bytes,
-// so this only has to outlast a gap in reporting, such as a server rejoining.
+// relayedSessionIdle is how long an unreported session is remembered. Servers report
+// every few seconds, so it only has to outlast a gap such as a server rejoining.
 const relayedSessionIdle = 10 * time.Minute
 
 // maxReportSkew is how far in the future a report window may end before its times are
 // taken from the tower's clock instead.
 const maxReportSkew = time.Minute
 
-// relayedSession is what the tower knows about a session it brokered onto the relayed
-// path.
 type relayedSession struct {
 	tunnelID         string
 	exporterClientID string
@@ -47,9 +41,8 @@ type relayedSession struct {
 	entryServerID string
 	peerServerID  string
 
-	// Owners are looked up the first time the session reports, not when it is
-	// brokered: most brokered sessions are short, and only those that carry bytes
-	// are worth the queries.
+	// Owners are looked up on the first report, not at brokering: most sessions are
+	// short and only those that carry bytes are worth the queries.
 	resolved        bool
 	ownerID         string
 	consumerOwnerID string
@@ -57,9 +50,9 @@ type relayedSession struct {
 	touched time.Time
 }
 
-// carries reports whether the tower put serverID on the given client segment of this
-// session: without a peer the entry server carries both ends; with one, the entry
-// server faces the consumer and the peer faces the exporter.
+// carries reports whether the tower put serverID on that segment of the session.
+// Without a peer the entry server carries both ends; with one, the entry server
+// faces the consumer and the peer faces the exporter.
 func (rs relayedSession) carries(serverID string, leg protocol.TrafficLeg) bool {
 	switch leg {
 	case protocol.TrafficLegBoth:
@@ -89,8 +82,8 @@ func (l *sessionLedger) put(id string, rs *relayedSession) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	l.sessions[id] = rs
-	// Prune at most once a minute rather than on every put, so a burst of brokering
-	// does not walk the whole ledger each time.
+	// Pruned at most once a minute, so a burst of brokering does not walk the ledger
+	// each time.
 	if now.Sub(l.lastPrune) < time.Minute {
 		return
 	}
@@ -114,7 +107,6 @@ func (l *sessionLedger) get(id string) (relayedSession, bool) {
 	return *rs, true
 }
 
-// setOwners caches the owners resolved for a session.
 func (l *sessionLedger) setOwners(id, ownerID, consumerOwnerID string) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
@@ -145,7 +137,6 @@ type trafficState struct {
 	lastSeq map[string]uint64
 }
 
-// newTrafficState builds the configured backend.
 func newTrafficState(cfg config.TrafficConfig, db *gorm.DB) (*trafficState, error) {
 	t := &trafficState{ledger: newSessionLedger(), lastSeq: make(map[string]uint64)}
 	switch cfg.Backend {
@@ -207,7 +198,6 @@ func (t *trafficState) close() {
 	})
 }
 
-// seenReport reports whether a server's report was already taken.
 func (t *trafficState) seenReport(serverID string, seq uint64) bool {
 	if t.seqs != nil {
 		return seq <= t.seqs.last(serverID)
@@ -217,7 +207,6 @@ func (t *trafficState) seenReport(serverID string, seq uint64) bool {
 	return seq <= t.lastSeq[serverID]
 }
 
-// tookReport records that a server's report was taken.
 func (t *trafficState) tookReport(serverID string, seq uint64) {
 	if t.seqs != nil {
 		t.seqs.took(serverID, seq)
@@ -228,8 +217,6 @@ func (t *trafficState) tookReport(serverID string, seq uint64) {
 	t.seqMu.Unlock()
 }
 
-// recordRelayedSession remembers a session just brokered onto the relayed path, so
-// the reports for it can be attributed.
 func (s *Server) recordRelayedSession(sessionID string, consumer *rpcConn, tunnel model.Tunnel, entryID, peerID string) {
 	if s.traffic == nil || s.traffic.pipe == nil {
 		return
@@ -244,9 +231,8 @@ func (s *Server) recordRelayedSession(sessionID string, consumer *rpcConn, tunne
 	})
 }
 
-// handleTrafficReport takes a server's traffic report, attributes it and queues it
-// for the backend. The acknowledgement means the tower has the records; a refusal
-// leaves them with the server, which sends them again.
+// The ack means the tower has the records. A refusal leaves them with the server,
+// which sends them again.
 func (s *Server) handleTrafficReport(ctx context.Context, conn *rpcConn, env protocol.Envelope) {
 	var report protocol.TrafficReportPayload
 	if err := json.Unmarshal(env.Payload, &report); err != nil {
@@ -277,13 +263,11 @@ func (s *Server) handleTrafficReport(ctx context.Context, conn *rpcConn, env pro
 	ack()
 }
 
-// attributeTraffic turns a server's records into events, filling in who each session
-// belongs to from the ledger.
 func (s *Server) attributeTraffic(ctx context.Context, serverID string, report protocol.TrafficReportPayload) []traffic.Event {
 	start, end := report.WindowStart, report.WindowEnd
 	if now := time.Now(); end.After(now.Add(maxReportSkew)) || end.Before(start) {
-		// A server whose clock runs ahead would file its traffic in minutes that have
-		// not happened yet; the tower's clock is the one every query is judged by.
+		// Every query is judged by the tower's clock, so a window from a skewed server
+		// clock is replaced.
 		end = now
 		start = now
 	}
@@ -312,9 +296,8 @@ func (s *Server) attributeTraffic(ctx context.Context, serverID string, report p
 			WindowStart:   start,
 			WindowEnd:     end,
 		}
-		// A refused stream is reported by whichever server the consumer reached, and
-		// before any segment existed for it, so it is held to the session alone. It
-		// carries no bytes, so it cannot inflate anyone's traffic.
+		// A refused stream is reported by whichever server the consumer reached, before any
+		// segment existed, so it is checked against the session alone. It carries no bytes.
 		denial := rec.StreamsDenied > 0 && rec.BytesUp == 0 && rec.BytesDown == 0 && rec.StreamsOpened == 0
 		if rec.Leg != protocol.TrafficLegConsumer && rec.Leg != protocol.TrafficLegExporter && rec.Leg != protocol.TrafficLegBoth {
 			logs.Warnf("traffic: server %s reported session %s on unknown segment %q; ignoring it",
@@ -365,7 +348,6 @@ func (s *Server) clientOwner(ctx context.Context, clientID string) string {
 	return c.OwnerID
 }
 
-// agentOwner returns a consuming agent's owner, whichever role it is.
 func (s *Server) agentOwner(ctx context.Context, role protocol.Role, id string) string {
 	if role != protocol.RoleServer {
 		return s.clientOwner(ctx, id)
@@ -426,7 +408,7 @@ func (s *Server) handleQueryTraffic(ctx context.Context, in *queryTrafficInput) 
 	}
 	p := principalFromContext(ctx)
 	if !s.hasGlobalReach(ctx, p) {
-		// Readable owners see their tunnels' traffic AND what they consumed of others'.
+		// Readable owners see their tunnels' traffic and what they consumed of others'.
 		q.Scope = append([]string{}, readableOwnerIDs(p)...)
 	}
 
@@ -475,7 +457,6 @@ func (s *Server) handleQueryTraffic(ctx context.Context, in *queryTrafficInput) 
 	return &queryTrafficOutput{Body: out}, nil
 }
 
-// buildTrafficQuery validates the request into a query.
 func buildTrafficQuery(in *queryTrafficInput, now time.Time) (traffic.Query, error) {
 	q := traffic.Query{
 		To:         now,

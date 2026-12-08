@@ -2,15 +2,9 @@
 
 # Multistage build for server images, user-device client artifacts and e2e helpers.
 #
-# mole uses gorm.io/driver/sqlite (mattn/go-sqlite3), which requires CGO. We
-# therefore build with CGO_ENABLED=1 on a golang Alpine image (musl + gcc) and
-# run on a matching Alpine runtime that provides libc, so the sqlite-backed
-# tower actually starts in-container. Production runtime images carry only
-# mole-server; user-device mole binaries come from client-artifacts.
-#
-# The Postgres and MySQL/MariaDB drivers are pure Go and need nothing at runtime,
-# so pointing MOLE_TOWER_DATABASE at a server engine requires no image change.
-# CGO is here for SQLite alone.
+# CGO is on for SQLite alone (mattn/go-sqlite3), hence the Alpine build and runtime
+# images. The Postgres and MySQL/MariaDB drivers are pure Go, so a server engine
+# needs no image change.
 #
 # The build needs no credentials:
 #
@@ -19,20 +13,18 @@ ARG GO_VERSION=1.26.2
 ARG NODE_VERSION=22
 ARG NPM_VERSION=11.6.2
 
-# The admin UI is built first, in its own stage, so the Go builder never needs npm
-# and a UI-only change does not invalidate the Go module cache. The output is
-# copied into the embed directory so the tower can serve it from its own binary.
+# The admin UI is built in its own stage, so the Go builder needs no npm and a UI-only
+# change does not invalidate the Go module cache.
 FROM node:${NODE_VERSION}-alpine AS webui
 ARG NPM_VERSION
 WORKDIR /web
-# Dependencies are installed from the lock file alone so this layer is reused
-# whenever only application source changed.
+# Install from the lock file alone so this layer is reused when only source changed.
 COPY web/package.json web/package-lock.json ./
 RUN npm install --global "npm@${NPM_VERSION}" --no-audit --no-fund \
     && npm ci --no-audit --no-fund
 COPY web/ ./
-# Sourcemaps are dropped from the image: they are several times larger than the
-# bundle and would be compiled into the binary, which cannot use them.
+# Drop sourcemaps: they are several times larger than the bundle and would be compiled
+# into the binary.
 RUN npm run build && find dist -name '*.map' -delete
 
 FROM golang:${GO_VERSION}-alpine AS build
@@ -46,17 +38,12 @@ RUN --mount=type=cache,target=/go/pkg/mod go mod download
 
 COPY . .
 
-# Stage the built UI where //go:embed reads it. This overwrites the placeholder
-# committed at that path (see pkg/tower/webui), so the embedui build below embeds
-# the real assets rather than the explanatory .gitkeep.
+# Stage the built UI where //go:embed reads it, over the committed placeholder (see
+# pkg/tower/webui).
 COPY --from=webui /web/dist/ ./pkg/tower/webui/dist/
 
-# Build the mole binaries plus the helpers used by the containerized e2e
-# topologies.
-#
-# embedui is added to every image build: the UI was built in the webui stage above
-# and staged into the embed directory, so a container tower serves the admin UI from
-# its own binary on the same origin as the API (no CORS, no separate web server).
+# The mole binaries plus the e2e helpers. embedui makes the tower serve the admin UI
+# from its own binary.
 ARG VERSION=dev
 ENV VERSION_LDFLAGS="-X github.com/PacketStream-LLC/mole/pkg/cli.Version=${VERSION}"
 RUN --mount=type=cache,target=/go/pkg/mod \
@@ -90,9 +77,8 @@ RUN --mount=type=cache,target=/go/pkg/mod \
 FROM scratch AS client-artifacts
 COPY --from=client-artifact-build /client-artifacts/ /
 
-# mole-nginx is a consumer image that binds a mole tunnel to a Unix domain
-# socket and reverse-proxies HTTP to it via nginx. The entrypoint starts the
-# mole export in the background, waits for the socket, then execs nginx.
+# mole-nginx is a consumer image: it binds a mole tunnel to a Unix domain socket and
+# reverse-proxies HTTP to it with nginx.
 FROM nginx:alpine AS mole-nginx
 COPY --from=build /out/mole /usr/local/bin/mole
 COPY --from=build /out/mole-server /usr/local/bin/mole-server
@@ -101,22 +87,17 @@ COPY deploy/test/mole-nginx-entrypoint.sh /usr/local/bin/mole-nginx-entrypoint.s
 RUN chmod +x /usr/local/bin/mole-nginx-entrypoint.sh && mkdir -p /run/mole
 ENTRYPOINT ["/usr/local/bin/mole-nginx-entrypoint.sh"]
 
-# runtime is the production server image. User-device clients are distributed from
-# the client-artifacts target instead of being hidden inside a server container.
+# runtime is the production server image. User-device clients come from the
+# client-artifacts target.
 FROM alpine:3.20 AS runtime
 # sqlite shared lib + certs for the CGO-linked server binary.
 RUN apk add --no-cache ca-certificates sqlite-libs
 COPY --from=build /out/mole-server /usr/local/bin/mole-server
 ENTRYPOINT ["mole-server"]
 
-# e2e carries the test fixtures on top of the runtime image: the echo origin, the
-# tester binaries and the mock OIDC issuer.
-#
-# They are a SEPARATE stage on purpose. mockoidc approves every authorization request
-# without authenticating anyone, so shipping it in a production image would be handing
-# out a credential forge; the same argument applies more weakly to the other helpers,
-# which only add size and attack surface. The test topologies target this stage
-# explicitly.
+# e2e adds the test fixtures to the runtime image. It is a separate stage because
+# mockoidc approves every authorization request without authenticating anyone and must
+# never ship in a production image.
 FROM runtime AS e2e
 COPY --from=build /out/mole /usr/local/bin/mole
 COPY --from=build /out/echo /usr/local/bin/echo
@@ -125,11 +106,7 @@ COPY --from=build /out/httporigin /usr/local/bin/httporigin
 COPY --from=build /out/httpcheck /usr/local/bin/httpcheck
 COPY --from=build /out/mockoidc /usr/local/bin/mockoidc
 
-# The LAST stage is what a plain `docker build .` produces, and it must be the
-# production image rather than the test one. `runtime` cannot simply be moved down
-# here because `e2e` is built FROM it, so this alias re-selects it as the default.
-#
-# Without this, forgetting --target silently ships mockoidc. Defaulting to the safe
-# stage means --target is an optimization, not the only thing standing between a
-# credential forge and a published image.
+# The last stage is what a plain `docker build .` produces, so this alias makes it the
+# production image: `e2e` is built FROM runtime and has to come after it. Without the
+# alias, forgetting --target ships mockoidc.
 FROM runtime AS default

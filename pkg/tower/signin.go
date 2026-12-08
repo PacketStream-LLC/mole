@@ -1,12 +1,7 @@
 package tower
 
-// Sign-in endpoints.
-//
-// These delegate entirely to the active provider. The tower knows that "some
-// deployments exchange a password for a token" and "some redirect to an identity
-// provider", but it implements neither: a provider that does not support passwords
-// simply does not implement auth.PasswordAuthenticator, and the endpoint reports
-// 501 rather than the tower growing a second, weaker credential path of its own.
+// Sign-in endpoints. They delegate to the active provider: one without password
+// sign-in does not implement auth.PasswordAuthenticator, and the endpoint answers 501.
 
 import (
 	"cmp"
@@ -22,9 +17,8 @@ import (
 	"github.com/danielgtaylor/huma/v2"
 )
 
-// registerAuthRoutes wires the credential endpoints onto the API. The sign-in and
-// methods operations are in publicOperations, since they must work before a caller
-// has any credentials.
+// The sign-in and methods operations are in publicOperations: they must work before
+// a caller has credentials.
 func (s *Server) registerAuthRoutes(api huma.API) {
 	huma.Register(api, huma.Operation{
 		OperationID: "auth-methods",
@@ -34,8 +28,8 @@ func (s *Server) registerAuthRoutes(api huma.API) {
 		Tags:        []string{"auth"},
 	}, s.handleAuthMethods)
 
-	// A mole client signs in apart from the web UI: with the mole-client, a public
-	// client it drives itself, and never through the tower's code exchange.
+	// A mole client signs in with the mole-client, a public client it drives itself,
+	// never through the tower's code exchange.
 	huma.Register(api, huma.Operation{
 		OperationID: "client-auth-methods",
 		Method:      http.MethodGet,
@@ -60,8 +54,7 @@ func (s *Server) registerAuthRoutes(api huma.API) {
 		Tags:        []string{"auth"},
 	}, s.handleSignOut)
 
-	// Listing an input's choices needs the caller's credential: what a caller may
-	// pick (their projects, say) depends on who they are.
+	// What a caller may pick depends on who they are, so this needs their credential.
 	if _, ok := s.provider.(auth.InputChooser); ok {
 		huma.Register(api, huma.Operation{
 			OperationID: "auth-input-choices",
@@ -72,10 +65,8 @@ func (s *Server) registerAuthRoutes(api huma.API) {
 		}, s.handleInputChoices)
 	}
 
-	// The token exchange endpoint exists only when the provider has a CONFIDENTIAL
-	// client that actually needs server-side exchange. A public-client or token-only
-	// deployment does not register it -- the browser runs PKCE itself -- so it is
-	// absent from the API rather than answering 501.
+	// Registered only when the provider has a confidential client. With a public client
+	// the browser runs PKCE itself, and the endpoint is absent instead of answering 501.
 	if ex, ok := s.provider.(auth.TokenExchanger); ok && ex.ExchangeConfigured() {
 		huma.Register(api, huma.Operation{
 			OperationID: "auth-token",
@@ -96,9 +87,8 @@ type authMethodsOutput struct {
 func (s *Server) handleAuthMethods(_ context.Context, _ *struct{}) (*authMethodsOutput, error) {
 	out := protocol.AuthMethodsResponse{Provider: s.activeProvider}
 
-	// A confidential OAuth2 client cannot be driven from a browser directly, so
-	// advertise the tower's exchange endpoint for the browser to post its code to.
-	// A public client advertises nothing here and the browser exchanges its own code.
+	// A browser cannot drive a confidential OAuth2 client, so it posts its code to the
+	// tower's exchange endpoint. A public client advertises nothing here.
 	if ex, ok := s.provider.(auth.TokenExchanger); ok && ex.ExchangeConfigured() {
 		out.TokenExchangePath = "/v1/auth/token"
 	}
@@ -107,8 +97,7 @@ func (s *Server) handleAuthMethods(_ context.Context, _ *struct{}) (*authMethods
 		out.Methods = s.advertise(d.Methods())
 	}
 	if len(out.Methods) == 0 {
-		// A provider that describes nothing still accepts pre-issued tokens, which
-		// is how agents authenticate everywhere.
+		// Every provider accepts pre-issued tokens, which is how agents authenticate.
 		out.Methods = []protocol.AuthMethod{{Kind: "token"}}
 	}
 	return &authMethodsOutput{Body: out}, nil
@@ -125,13 +114,9 @@ func (s *Server) handleClientAuthMethods(_ context.Context, _ *struct{}) (*authM
 	return &authMethodsOutput{Body: out}, nil
 }
 
-// clientAuthMethods is how a mole client signs in. OAuth2 is the mole-client from the
-// tower's client_auth, never the web UI's client; without client_auth a mole client
-// has no OAuth2 sign-in. Password sign-in is the same for every caller and is passed
-// through. The request inputs (the headers every request carries, such as the
-// project) are the provider's, whichever client signed in, but a mole client must
-// give each one: it acts for exactly one owner, so it cannot be left empty to read
-// across several the way the web UI's can.
+// clientAuthMethods is how a mole client signs in. OAuth2 uses the mole-client from
+// the tower's client_auth, never the web UI's client. Every request input is
+// required: a mole client acts for one owner.
 func (s *Server) clientAuthMethods() []auth.Method {
 	var web []auth.Method
 	if d, ok := s.provider.(auth.MethodDescriber); ok {
@@ -170,8 +155,8 @@ func (s *Server) clientAuthMethods() []auth.Method {
 	return out
 }
 
-// requiredInputs makes each input one a mole client must give. The empty answer and
-// the description written for the web UI, which explains leaving it empty, go.
+// requiredInputs makes each input one a mole client must give, dropping the web
+// UI's empty option and its description.
 func requiredInputs(inputs []auth.RequestInput) []auth.RequestInput {
 	out := make([]auth.RequestInput, 0, len(inputs))
 	for _, in := range inputs {
@@ -183,7 +168,6 @@ func requiredInputs(inputs []auth.RequestInput) []auth.RequestInput {
 	return out
 }
 
-// advertise turns a provider's methods into what the methods endpoints return.
 func (s *Server) advertise(methods []auth.Method) []protocol.AuthMethod {
 	_, chooser := s.provider.(auth.InputChooser)
 	var out []protocol.AuthMethod
@@ -228,8 +212,6 @@ type inputChoicesOutput struct {
 	Body protocol.AuthInputChoicesResponse
 }
 
-// handleInputChoices lists the values the caller may give one of the request inputs
-// the provider advertises, so a sign-in can offer a selection.
 func (s *Server) handleInputChoices(ctx context.Context, in *inputChoicesInput) (*inputChoicesOutput, error) {
 	chooser, ok := s.provider.(auth.InputChooser)
 	if !ok || !s.advertisesChoices(in.Header) {
@@ -252,8 +234,6 @@ func (s *Server) handleInputChoices(ctx context.Context, in *inputChoicesInput) 
 	return &inputChoicesOutput{Body: out}, nil
 }
 
-// advertisesChoices reports whether the provider advertises an input with choices
-// under header.
 func (s *Server) advertisesChoices(header string) bool {
 	d, ok := s.provider.(auth.MethodDescriber)
 	if !ok {
@@ -287,8 +267,8 @@ func (s *Server) handleSignIn(ctx context.Context, in *signInInput) (*signInOutp
 
 	token, expiresIn, err := pa.SignInPassword(ctx, in.Body.Username, in.Body.Password)
 	if err != nil {
-		// Every credential failure is reported identically so the response cannot
-		// be used to tell a wrong password from an unknown username.
+		// Every failure reads the same, so a wrong password cannot be told from an unknown
+		// username.
 		return nil, huma.Error401Unauthorized("invalid username or password")
 	}
 	return &signInOutput{Body: protocol.SignInResponse{
@@ -307,11 +287,9 @@ type tokenExchangeOutput struct {
 	Body protocol.TokenExchangeResponse
 }
 
-// handleTokenExchange completes an OAuth2 authorization-code exchange server-side
-// and returns the token to the caller. This is the confidential-client path: a
-// browser cannot hold the client secret, so it posts its code here and the tower,
-// which does hold the secret, performs the exchange. The tower keeps nothing; the
-// token is handed back for the caller to use as a bearer.
+// handleTokenExchange is the confidential-client path: a browser cannot hold the
+// client secret, so the tower exchanges the code and hands the token back. The
+// tower keeps nothing.
 func (s *Server) handleTokenExchange(ctx context.Context, in *tokenExchangeInput) (*tokenExchangeOutput, error) {
 	ex, ok := s.provider.(auth.TokenExchanger)
 	if !ok {
@@ -328,8 +306,8 @@ func (s *Server) handleTokenExchange(ctx context.Context, in *tokenExchangeInput
 	})
 	if err != nil {
 		log.Printf("tower: %s authorization code exchange failed: %v", s.activeProvider, err)
-		// The issuer rejected the code (spent, wrong redirect, bad verifier). The
-		// specific reason is not surfaced to the caller.
+		// The issuer's reason (spent code, wrong redirect, bad verifier) is logged, not
+		// returned.
 		return nil, huma.Error401Unauthorized("authorization code exchange failed")
 	}
 	return &tokenExchangeOutput{Body: protocol.TokenExchangeResponse{
@@ -351,9 +329,8 @@ func (s *Server) handleSignOut(ctx context.Context, _ *struct{}) (*signOutOutput
 		return &signOutOutput{Status: http.StatusNoContent}, nil
 	}
 
-	// The credential to revoke is the one that authenticated this request. Taking it
-	// from the request rather than the body means a caller can only ever sign
-	// themselves out.
+	// The credential revoked is the one that authenticated the request, so a caller can
+	// only sign themselves out.
 	token := tokenFromContext(ctx)
 	if token == "" {
 		return &signOutOutput{Status: http.StatusNoContent}, nil

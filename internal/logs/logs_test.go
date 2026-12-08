@@ -7,11 +7,6 @@ import (
 )
 
 // An error is reported whether or not verbose is on.
-//
-// This is the whole point of the package: the failure that prompted it was a socket
-// closing a connection with the reason discarded, which reached the far end as a bare
-// "broken pipe". Gating errors behind a flag would leave that intact for anyone who did
-// not already know to pass it.
 func TestErrorsAreReportedWithoutVerbose(t *testing.T) {
 	var buf bytes.Buffer
 	restore := SetOutput(&buf)

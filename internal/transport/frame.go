@@ -9,11 +9,10 @@ import (
 	"github.com/PacketStream-LLC/mole/internal/protocol"
 )
 
-// maxFrameLen bounds a length-prefixed control frame to guard against abuse.
+// maxFrameLen caps a control frame so a peer cannot make us allocate much.
 const maxFrameLen = 1 << 16 // 64 KiB
 
-// writeFrame writes a 4-byte big-endian length prefix followed by the JSON
-// encoding of v.
+// writeFrame writes v as JSON behind a 4-byte big-endian length prefix.
 func writeFrame(w io.Writer, v any) error {
 	data, err := json.Marshal(v)
 	if err != nil {
@@ -31,7 +30,6 @@ func writeFrame(w io.Writer, v any) error {
 	return err
 }
 
-// readFrame reads a length-prefixed JSON frame into v.
 func readFrame(r io.Reader, v any) error {
 	var hdr [4]byte
 	if _, err := io.ReadFull(r, hdr[:]); err != nil {
@@ -60,12 +58,12 @@ func ReadStreamHello(r io.Reader) (protocol.StreamHello, error) {
 	return h, err
 }
 
-// WriteStreamHelloAck sends the exporting client's acknowledgement of a stream.
+// WriteStreamHelloAck sends the serving side's acknowledgement of a stream.
 func WriteStreamHelloAck(w io.Writer, a protocol.StreamHelloAck) error {
 	return writeFrame(w, a)
 }
 
-// ReadStreamHelloAck reads the exporting client's acknowledgement.
+// ReadStreamHelloAck reads the serving side's acknowledgement.
 func ReadStreamHelloAck(r io.Reader) (protocol.StreamHelloAck, error) {
 	var a protocol.StreamHelloAck
 	err := readFrame(r, &a)

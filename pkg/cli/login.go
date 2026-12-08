@@ -1,11 +1,8 @@
 package cli
 
-// Client sign-in.
-//
-// A client's credential IS its user identity: whoever is signed in owns the tunnels
-// that client exports. The tower is asked how to authenticate (GET /v1/auth/methods)
-// rather than assumed, so the same binary works against a password deployment and an
-// OIDC one.
+// Client sign-in. Whoever is signed in owns the tunnels the client exports. The tower
+// is asked how to authenticate (GET /v1/auth/methods), so one binary works against a
+// password deployment and an OIDC one.
 
 import (
 	"context"
@@ -30,12 +27,9 @@ import (
 	"golang.org/x/term"
 )
 
-// sessionCredentials is a stored sign-in for one tower.
-//
-// An OAuth2 sign-in keeps what it needs to refresh on its own -- the refresh token and
-// the public client and issuer it signed in with -- so a long-running daemon outlives
-// its access token. Headers are the extra request inputs the tower asked for at
-// sign-in (a project, for instance), sent with every request.
+// sessionCredentials is a stored sign-in for one tower. An OAuth2 sign-in keeps its
+// refresh token, public client and issuer so a daemon outlives its access token.
+// Headers are the extra inputs the tower asked for at sign-in, sent with every request.
 type sessionCredentials struct {
 	TowerURL     string            `json:"tower_url"`
 	Token        string            `json:"token"`
@@ -47,11 +41,9 @@ type sessionCredentials struct {
 	Headers      map[string]string `json:"headers,omitempty"`
 }
 
-// sessionStore persists sessionCredentials next to the OIDC credential file, using
-// the same 0600 discipline.
+// sessionStore persists sessionCredentials next to the OIDC credential file, mode 0600.
 type sessionStore struct{ path string }
 
-// sessionStorePath returns where the stored login lives.
 func sessionStorePath() (string, error) {
 	return oidc.DefaultCredentialsPath("mole")
 }
@@ -93,13 +85,12 @@ func (s *sessionStore) save(creds sessionCredentials) error {
 	return nil
 }
 
-// lock serializes refreshing across mole processes sharing this login -- a daemon and
-// the commands run beside it. The issuer rotates the refresh token on every refresh, so
-// two processes refreshing from the same one would present a spent token, which an
-// issuer takes as theft and answers by revoking the whole login.
+// lock serializes refreshing across mole processes sharing this login. The issuer
+// rotates the refresh token on every refresh and revokes the whole login when a spent
+// one is presented.
 //
-// It is an O_EXCL lock file rather than flock so it works the same on Windows. A lock
-// older than any refresh takes was left by a process that died holding it.
+// It is an O_EXCL lock file, not flock, so it works the same on Windows. A lock older
+// than any refresh takes was left by a process that died holding it.
 func (s *sessionStore) lock() (func(), error) {
 	path := s.path + ".lock"
 	deadline := time.Now().Add(15 * time.Second)
@@ -130,8 +121,8 @@ func (s *sessionStore) clear() error {
 	return nil
 }
 
-// session is a stored login in use. It authorizes each request with a current access
-// token, refreshing and re-saving it once it expires.
+// session is a stored login in use: it refreshes and re-saves the access token once it
+// expires.
 type session struct {
 	store *sessionStore
 	mu    sync.Mutex
@@ -139,7 +130,7 @@ type session struct {
 }
 
 // loadSession returns the stored login for towerURL, or nil. A login for a different
-// tower is ignored rather than sent somewhere it does not belong.
+// tower is ignored.
 func loadSession(towerURL string) *session {
 	store, err := newSessionStore()
 	if err != nil {
@@ -170,8 +161,8 @@ func (s *session) headers() map[string]string {
 	return s.creds.Headers
 }
 
-// token returns a current access token. A login with nothing to refresh with -- a
-// password sign-in -- returns its token as stored.
+// token returns a current access token. A password sign-in has nothing to refresh with
+// and returns its token as stored.
 func (s *session) token() (string, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -225,13 +216,8 @@ func fresh(c sessionCredentials) bool {
 	return c.Expiry.IsZero() || time.Until(c.Expiry) > 30*time.Second
 }
 
-// storedSessionTower returns the tower a stored login is for, or empty.
-//
-// It exists because a login records which tower it signed in to, and that is the only
-// record of it: nothing writes the URL into a config file. Without consulting it, a
-// command that starts from the built-in default (127.0.0.1:8080) looks for a session
-// belonging to a tower the user never signed in to, finds none, and reports being
-// signed out while a perfectly good credential sits on disk.
+// storedSessionTower returns the tower a stored login is for, or empty. The login is
+// the only record of that URL: nothing writes it into a config file.
 func storedSessionTower() string {
 	store, err := newSessionStore()
 	if err != nil {
@@ -244,12 +230,9 @@ func storedSessionTower() string {
 	return creds.TowerURL
 }
 
-// applyStoredTowerURL points cfg at the tower a stored login belongs to, unless the
-// caller has said otherwise.
-//
-// Anything explicit wins: a --tower flag, a config file, or MOLE_TOWER_URL. Only the
-// built-in default is replaced, because that default is a guess rather than a
-// statement of intent -- and a signed-in user meant the tower they signed in to.
+// applyStoredTowerURL points cfg at the tower a stored login belongs to. Anything
+// explicit wins (--tower, a config file, MOLE_TOWER_URL); only the built-in default is
+// replaced.
 func applyStoredTowerURL(cfg *config.ClientConfig, explicit bool) {
 	if explicit || cfg.TowerURL != config.DefaultClient().TowerURL {
 		return
@@ -263,8 +246,6 @@ func sameTower(a, b string) bool {
 	return strings.TrimRight(strings.TrimSpace(a), "/") == strings.TrimRight(strings.TrimSpace(b), "/")
 }
 
-// resolveTowerURL loads the client config to find which tower to authenticate
-// against, honouring --tower.
 func resolveTowerURL(cfgPath, flagURL string) (string, error) {
 	cfg := config.DefaultClient()
 	if err := config.LoadRole(cfgPath, config.ClientConfigPaths(), &cfg); err != nil {
@@ -280,9 +261,8 @@ func resolveTowerURL(cfgPath, flagURL string) (string, error) {
 	return cfg.TowerURL, nil
 }
 
-// readLoginPassword reads a password without echoing it. --password and
-// MOLE_PASSWORD exist for scripted use; neither is preferred, since an argument is
-// visible in the process list.
+// readLoginPassword reads a password without echoing it. --password and MOLE_PASSWORD
+// are for scripted use; an argument is visible in the process list.
 func readLoginPassword(flagValue string) (string, error) {
 	if flagValue != "" {
 		return flagValue, nil
@@ -320,8 +300,8 @@ func readUsername(flagValue string) (string, error) {
 	return strings.TrimSpace(name), nil
 }
 
-// pickMethod chooses the flow to run from what the tower advertises. Password wins
-// when both are offered: it is the flow that needs no browser.
+// pickMethod chooses the flow from what the tower advertises. Password wins when both
+// are offered: it needs no browser.
 func pickMethod(methods []protocol.AuthMethod) (protocol.AuthMethod, error) {
 	var oauth protocol.AuthMethod
 	for _, m := range methods {
@@ -340,25 +320,20 @@ func pickMethod(methods []protocol.AuthMethod) (protocol.AuthMethod, error) {
 	return protocol.AuthMethod{}, fmt.Errorf("this tower issues no interactive credential; it accepts only pre-issued tokens (use --token or MOLE_TOKEN)")
 }
 
-// loginInputFlag gives a sign-in input its own flag on `mole login`. The core build
-// knows no inputs -- the tower names them at sign-in -- but a distribution knows which
-// its tower asks for and registers them in an init, so `--project ID` stands in for
-// `--input project=ID`. See AddLoginInput.
+// loginInputFlag gives a sign-in input its own flag on `mole login`. See AddLoginInput.
 type loginInputFlag struct {
-	// flag is the flag's name, input the advertised input's name or header.
+	// input is the advertised input's name or header.
 	flag, input, usage string
-	// prompt, when set, is what the terminal says when it asks for the input.
+	// prompt, when set, is what the terminal asks for the input.
 	prompt string
 }
 
-// loginInputFlags are the flags this build adds to `mole login`.
 var loginInputFlags []loginInputFlag
 
 // loginCallbackPage is the page a distribution shows the browser when `mole login`
 // returns from the issuer. Nil keeps the plain message.
 var loginCallbackPage func(oidc.CallbackResult) []byte
 
-// withInputFlags adds the values given through input flags to the --input ones.
 func withInputFlags(inputs []string, flags []loginInputFlag, values []string) []string {
 	for i, f := range flags {
 		if values[i] != "" {
@@ -460,10 +435,9 @@ func newLoginCmd() *cobra.Command {
 	return cmd
 }
 
-// requireInputs makes every sign-in input one this client must answer. A mole client
-// acts for exactly one owner, so the empty answer a web UI may give (reading across
-// every project, say) is not one it can sign in with. The tower already sends them
-// so; this holds against a tower that does not yet.
+// requireInputs makes every sign-in input required. A mole client acts for one owner,
+// so the empty answer a web UI may give is not one it can sign in with. The tower
+// already sends them required; this covers one that does not yet.
 func requireInputs(inputs []protocol.AuthRequestInput) []protocol.AuthRequestInput {
 	out := make([]protocol.AuthRequestInput, 0, len(inputs))
 	for _, in := range inputs {
@@ -475,7 +449,6 @@ func requireInputs(inputs []protocol.AuthRequestInput) []protocol.AuthRequestInp
 	return out
 }
 
-// promptInputs gives an input the prompt its build registered for it.
 func promptInputs(inputs []protocol.AuthRequestInput, flags []loginInputFlag) []protocol.AuthRequestInput {
 	for i, in := range inputs {
 		for _, f := range flags {
@@ -534,11 +507,9 @@ func inputLabel(in protocol.AuthRequestInput) string {
 	return in.Header
 }
 
-// collectRequestInputs answers the extra inputs the tower asked for at sign-in, each
-// sent as a header on every request afterwards: from --input, otherwise asked on a
-// terminal -- as a selection when the tower can list the values (rest carries the
-// new credential for that). The CLI attaches no meaning to them; what an input is
-// for is the auth provider's business, described by the label it advertises.
+// collectRequestInputs answers the inputs the tower asked for at sign-in: from --input,
+// otherwise asked on a terminal. rest carries the new credential, for inputs whose
+// values the tower can list.
 func collectRequestInputs(ctx context.Context, rest *towerclient.REST, advertised []protocol.AuthRequestInput, given map[string]string) (map[string]string, error) {
 	interactive := term.IsTerminal(int(os.Stdin.Fd()))
 	headers := map[string]string{}
@@ -564,8 +535,8 @@ func collectRequestInputs(ctx context.Context, rest *towerclient.REST, advertise
 	return headers, nil
 }
 
-// askRequestInput asks for one input on the terminal: a selection when the tower
-// lists its values, a text field otherwise or when the list cannot be had.
+// askRequestInput asks for one input on the terminal: a selection when the tower lists
+// its values, a text field otherwise or when the list cannot be had.
 func askRequestInput(ctx context.Context, rest *towerclient.REST, in protocol.AuthRequestInput) (string, error) {
 	var choices []protocol.AuthInputChoice
 	if in.ChoicesPath != "" {
@@ -586,8 +557,7 @@ func askRequestInput(ctx context.Context, rest *towerclient.REST, in protocol.Au
 	return strings.TrimSpace(value), err
 }
 
-// requestInputForm builds the prompt for one input: a select over choices, the empty
-// answer first for an optional input, or a text field when there is nothing to list.
+// requestInputForm puts the empty answer first for an optional input.
 func requestInputForm(in protocol.AuthRequestInput, choices []protocol.AuthInputChoice, value *string) *huh.Form {
 	if len(choices) == 0 {
 		placeholder := in.Placeholder
@@ -635,7 +605,6 @@ func requestInputForm(in protocol.AuthRequestInput, choices []protocol.AuthInput
 	))
 }
 
-// loginPassword exchanges a username and password for a session token.
 func loginPassword(ctx context.Context, rest *towerclient.REST, url, username, password string) (sessionCredentials, error) {
 	name, err := readUsername(username)
 	if err != nil {
@@ -652,13 +621,10 @@ func loginPassword(ctx context.Context, rest *towerclient.REST, url, username, p
 	return sessionCredentials{TowerURL: url, Token: resp.Token, Username: name}, nil
 }
 
-// loginDiscoveredOIDC runs the OAuth2 flow the TOWER advertised and stores the result
-// as this client's credential. The issuer and client come from the tower rather than
-// from build flags, so one binary signs in to any deployment.
-//
-// The client is the mole-client from /v1/client-auth/methods: a PUBLIC client, since
-// a mole client runs on the user's machine and could keep no secret. It runs PKCE with
-// a loopback redirect and refreshes on its own.
+// loginDiscoveredOIDC runs the OAuth2 flow the tower advertised and stores the result
+// as this client's credential. The client is the mole-client from
+// /v1/client-auth/methods, a public client: it runs PKCE with a loopback redirect and
+// refreshes on its own.
 func loginDiscoveredOIDC(ctx context.Context, url string, method protocol.AuthMethod, device bool) (sessionCredentials, error) {
 	clientID := method.ClientID
 	if method.Issuer == "" || clientID == "" {
@@ -700,13 +666,12 @@ func newLogoutCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			// Revoke server-side so the token stops working, not just locally. A
-			// failure here is not fatal: the local credential still goes away.
+			// Revoke server-side so the token stops working. A failure is not fatal:
+			// the local credential still goes away.
 			if creds != nil && creds.Token != "" {
-				// Revoke at the tower the session actually belongs to. Only an explicit
-				// --tower overrides that: resolving one from config would otherwise
-				// substitute the built-in default and skip revocation entirely, leaving
-				// the session live at the tower while the local file disappeared.
+				// Revoke at the tower the session belongs to. Only an explicit --tower
+				// overrides that: one resolved from config could be the built-in
+				// default, leaving the session live at its tower.
 				url := creds.TowerURL
 				if towerURL != "" {
 					if resolved, err := resolveTowerURL(cfgPath, towerURL); err == nil && resolved != "" {
@@ -750,9 +715,7 @@ func newWhoAmICmd() *cobra.Command {
 			if towerURL != "" {
 				cfg.TowerURL = towerURL
 			}
-			// Fall back to the tower the stored login is for. Without this, whoami asks
-			// about the built-in default and reports being signed out while a valid
-			// session for another tower sits on disk.
+			// Fall back to the tower the stored login is for, not the built-in default.
 			applyStoredTowerURL(&cfg, towerURL != "")
 			if err := resolveClientAuth(ctx, &cfg); err != nil {
 				return err
@@ -766,9 +729,8 @@ func newWhoAmICmd() *cobra.Command {
 				return fmt.Errorf("not signed in; run `login` first")
 			}
 
-			// Ask the TOWER who the credential resolves to. A token that parses is not
-			// the same as a token the tower accepts, and the owner it maps to is the
-			// part that actually matters.
+			// Ask the tower who the credential resolves to: a token that parses is not
+			// one the tower accepts.
 			info, err := towerclient.NewREST(cfg.TowerURL, clientAuthorizer(cfg)).TowerInfo(ctx)
 			if err != nil {
 				return fmt.Errorf("query %s: %w", cfg.TowerURL, err)

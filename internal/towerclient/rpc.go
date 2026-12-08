@@ -26,9 +26,8 @@ type RPC struct {
 	mu       sync.Mutex
 	waiters  map[string]chan protocol.Envelope
 	handlers Handlers
-	// sig routes inbound signaling. It is set after construction because a Signaler
-	// needs the RPC handle, so the read loop reads it under the mutex rather than
-	// racing the assignment.
+	// sig routes inbound signaling. It is set after construction because a Signaler needs
+	// the RPC handle, so the read loop reads it under the mutex.
 	sig *Signaler
 
 	closeOnce sync.Once
@@ -57,8 +56,7 @@ func rpcURL(baseURL, path string) string {
 }
 
 // HelloInfo is what an agent registers with the tower on connect: where it can be
-// reached, what it can dial, and whether it answers peer-to-peer offers. A client has
-// no endpoints but still reports the rest.
+// reached, what it can dial, and whether it answers peer-to-peer offers.
 type HelloInfo struct {
 	Endpoints  []protocol.Endpoint
 	Transports []string
@@ -68,18 +66,14 @@ type HelloInfo struct {
 }
 
 // DialRPC opens the RPC websocket for an agent of the given role/id and completes the
-// hello handshake, registering the agent's tunnel connection with the tower.
-//
-// The tower authorizes the socket once, at the handshake: there is no way to
-// re-authorize an established connection, so authorize is applied to the upgrade
-// request and its result governs the socket's whole lifetime.
+// hello handshake. authorize is applied to the upgrade request only: an established
+// socket cannot be re-authorized.
 func DialRPC(ctx context.Context, baseURL string, role protocol.Role, id string, authorize auth.AuthorizeHook, hello HelloInfo, handlers Handlers) (*RPC, error) {
 	path := "/v1/" + string(role) + "s/" + id + "/rpc"
 	target := rpcURL(baseURL, path)
 
-	// Build a throwaway HTTP request so the hook can attach credentials the same
-	// way it does for REST, then carry the results onto the websocket handshake.
-	// Any query parameters the hook adds are preserved.
+	// A throwaway HTTP request lets the hook attach credentials the way it does for REST.
+	// Its headers and query parameters are carried onto the websocket handshake.
 	probe, err := http.NewRequestWithContext(ctx, http.MethodGet, target, nil)
 	if err != nil {
 		return nil, err
@@ -149,9 +143,8 @@ func (r *RPC) readLoop() {
 		if err := json.Unmarshal(data, &env); err != nil {
 			continue
 		}
-		// Signals are routed to the signaler, not to waiters or handlers: a handshake
-		// exchanges several messages with no request/response correlation, so it owns
-		// its own subscription model.
+		// A handshake exchanges several signals with no request/response correlation, so they
+		// go to the signaler and not to waiters or handlers.
 		if env.Type == protocol.MsgSignal {
 			if sig := r.signaler(); sig != nil {
 				sig.Dispatch(env)
@@ -174,10 +167,8 @@ func (r *RPC) readLoop() {
 			continue
 		}
 		handle(env.Payload)
-		// An offer is acknowledged HERE, after its handler has returned and therefore
-		// after the credential is recorded. The tower holds the other party until this
-		// arrives, which is what stops a consumer dialing a ticket the peer has not
-		// stored yet. Doing it in this layer means no handler can forget it.
+		// An offer is acknowledged after its handler has returned, so the credential is
+		// recorded before the tower releases the other party to dial with it.
 		if acknowledgedOffers[env.Type] {
 			_ = r.send(protocol.Envelope{Type: protocol.MsgBrokerOfferAck, ID: env.ID})
 		}

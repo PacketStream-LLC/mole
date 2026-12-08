@@ -257,10 +257,9 @@ func (f *testFleet) addMeshServer(id string) *rpcConn {
 	return srv
 }
 
-// A server that does not allow ingress -- because it announced allow_ingress false,
-// or because no endpoint it advertises is for clients -- is never given to a client:
-// discovery leaves it out, a client cannot attach to it, and neither eviction nor the
-// rebalancer sends a client there. It stays selectable for the mesh.
+// A server that does not allow ingress, because it announced allow_ingress false or
+// advertises no endpoint for clients, is never given to a client by discovery,
+// attach, eviction or the rebalancer. It stays selectable for the mesh.
 func TestOnlyServersAllowingIngressAreGivenToClients(t *testing.T) {
 	f := newTestFleet(t, "server-a", "server-b")
 	denied := f.addServer("server-denied")

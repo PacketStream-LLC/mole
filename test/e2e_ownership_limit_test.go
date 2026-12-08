@@ -15,10 +15,8 @@ import (
 	"github.com/PacketStream-LLC/mole/pkg/tower"
 )
 
-// limitedStore is an external ownership store that also bounds how many resources of
-// each kind one owner may hold, the way a vendor store backed by a central quota
-// service does. It counts from its own records, so the limit is enforced by the store
-// and not by anything in the tower.
+// limitedStore is an external ownership store that bounds how many resources of each kind
+// one owner may hold, counting from its own records.
 type limitedStore struct {
 	*externalStore
 	limits map[ownership.Kind]int
@@ -58,9 +56,9 @@ func (s *limitedStore) checkCount(kind ownership.Kind) int {
 
 var _ ownership.Limiter = (*limitedStore)(nil)
 
-// TestOwnershipStoreLimits verifies the tower consults a Limiter-capable store before
-// creating a client or a tunnel: an owner at its limit is refused with 409 and nothing
-// is created, an existing client still re-registers, and an admin is not limited.
+// TestOwnershipStoreLimits checks that the tower consults a Limiter-capable store before
+// creating a client or a tunnel: an owner at its limit is refused with 409 and nothing is
+// created, an existing client still re-registers, and an admin is not limited.
 func TestOwnershipStoreLimits(t *testing.T) {
 	t.Parallel()
 	const tokenA = "owner-a-token"
@@ -83,7 +81,7 @@ func TestOwnershipStoreLimits(t *testing.T) {
 		t.Fatalf("first client: status %d, want 200", status)
 	}
 
-	// The owner is now at its client limit: a NEW client is refused and not created.
+	// The owner is at its client limit.
 	if status := apiPostJSON(t, ctx, towerURL, tokenA, "/v1/clients",
 		protocol.RegisterClientRequest{Name: "second"}); status != http.StatusConflict {
 		t.Fatalf("client over limit: status %d, want 409", status)

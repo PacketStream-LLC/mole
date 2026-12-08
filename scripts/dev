@@ -1,10 +1,8 @@
 #!/usr/bin/env bash
 # scripts/dev - drive the local development environment.
 #
-# The environment (deploy/dev/docker-compose.yml) runs two towers side by side, one
-# per auth provider, so the difference between them is visible without reconfiguring
-# anything. This script wraps the tedious parts: obtaining a credential from each
-# provider, and calling the API with it.
+# Wraps deploy/dev/docker-compose.yml, which runs two towers side by side, one per auth
+# provider.
 #
 # Commands:
 #   up                    start the environment
@@ -41,13 +39,12 @@ json() {
   python3 -c 'import sys,json;d=json.load(sys.stdin);v=d.get(sys.argv[1],"");print(v if not isinstance(v,bool) else str(v).lower())' "$1"
 }
 
-# run_e2ectl dials a tunnel and asserts bytes flow and asserts a byte round trip. It
-# runs inside the compose network so it reaches the tower and the exporting client by
-# service name, exactly as a real consumer would.
+# run_e2ectl dials a tunnel and asserts a byte round trip. It runs inside the compose
+# network to reach the tower and the exporting client by service name.
 run_e2ectl() {
   local tunnel="${1}" role="${2:-client}"
-  # A consumer authenticates as the SAME user that exported the tunnel, since a
-  # client's session is what owns what it exports.
+  # A consumer signs in as the user that exported the tunnel: the session owns what it
+  # exports.
   local token
   token="$(token_local)" || return 1
   docker compose -f "${COMPOSE}" run --rm --no-deps \
@@ -106,9 +103,8 @@ token_local() {
   printf '%s' "${body}" | json token
 }
 
-# token_oauth2 mints a token from the mock issuer. The client_credentials grant is a
-# fixture convenience: it avoids driving a browser for a scripted test. A real
-# deployment's users would run the PKCE flow instead.
+# token_oauth2 mints a token from the mock issuer. client_credentials is a fixture
+# convenience that avoids driving a browser; real users run the PKCE flow.
 token_oauth2() {
   local sub="${1:-alice}" org="${2:-team-a}" roles="${3:-}"
   local args=(-d grant_type=client_credentials -d client_id=mole-dev
@@ -164,7 +160,7 @@ cmd_smoke() {
   [ "$(printf '%s' "${info}" | json admin)" = "true" ] || fail "seeded account is not an admin"
   ok "admin principal confirmed"
 
-  # The exporting client registers asynchronously, so poll rather than assume.
+  # The exporting client registers asynchronously, so poll.
   local tunnels=0
   for _ in $(seq 1 30); do
     tunnels="$(curl -sf -H "Authorization: Bearer ${ltoken}" "${LOCAL_URL}/v1/tunnels" \
@@ -253,8 +249,8 @@ cmd_smoke() {
   [ "${code}" = "401" ] || fail "the oauth2 tower accepted a local session token (${code})"
   ok "rejected with 401"
 
-  # A real tunnel is the proof: the echo service publishes no port, so a
-  # successful round trip can only have gone through a brokered mole tunnel.
+  # The echo service publishes no port, so a successful round trip can only have gone
+  # through a mole tunnel.
   log "tunnel: reach the echo origin through a direct tunnel"
   run_e2ectl echo client || fail "direct tunnel round trip failed"
   ok "direct round trip succeeded"

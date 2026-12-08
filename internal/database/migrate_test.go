@@ -10,9 +10,8 @@ import (
 	"gorm.io/gorm"
 )
 
-// The auth provider's tables are redeclared here rather than imported from
-// pkg/auth/local, which depends on this package and would form an import cycle. They
-// must mirror the originals; the live migration is what would catch a drift.
+// The auth provider's tables are redeclared here because pkg/auth/local depends on this
+// package. drift_test.go checks that they mirror the originals.
 type token struct {
 	ID      uint   `gorm:"primaryKey"`
 	Value   string `gorm:"uniqueIndex;size:191"`
@@ -36,13 +35,10 @@ type session struct {
 	ExpiresAt time.Time
 }
 
-// allTables returns every table mole migrates, tower and auth provider together.
 func allTables() []any {
 	return append(model.AllModels(), &token{}, &user{}, &session{})
 }
 
-// TestMigrateSQLite runs the full schema on SQLite, which needs no external server
-// and so guards the default deployment on every run.
 func TestMigrateSQLite(t *testing.T) {
 	t.Parallel()
 	dsn := filepath.Join(t.TempDir(), "migrate.db")
@@ -53,14 +49,10 @@ func TestMigrateSQLite(t *testing.T) {
 	assertSchemaUsable(t, db)
 }
 
-// TestMigrateServerEngines runs the same schema on Postgres and MySQL/MariaDB when a
-// DSN is supplied.
-//
-// It skips rather than fails without one: requiring a live server for `go test ./...`
-// would make the default test run depend on external infrastructure. CI supplies the
-// DSNs (see deploy/test/docker-compose.db.yml), which is where these must run,
-// because the failures they catch -- timestamps that will not scan, per-engine index
-// limits, stricter type enforcement -- cannot reproduce on SQLite.
+// TestMigrateServerEngines runs the schema on Postgres and MySQL/MariaDB when a DSN is
+// supplied, and skips without one so `go test ./...` needs no external server. CI
+// supplies the DSNs (see deploy/test/docker-compose.db.yml). These engines fail in ways
+// SQLite cannot: timestamps that will not scan, index limits, stricter types.
 func TestMigrateServerEngines(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct{ name, env string }{
@@ -71,10 +63,8 @@ func TestMigrateServerEngines(t *testing.T) {
 			t.Parallel()
 			dsn := os.Getenv(tc.env)
 			if dsn == "" {
-				// Skipping is right locally but a silent pass in CI, where the whole
-				// point of the job is that these ran. MOLE_TEST_REQUIRE_DB turns a
-				// missing DSN into a failure so a misconfigured workflow cannot look
-				// green while checking nothing.
+				// MOLE_TEST_REQUIRE_DB turns a missing DSN into a failure, so a misconfigured CI
+				// workflow cannot pass while checking nothing.
 				if os.Getenv("MOLE_TEST_REQUIRE_DB") != "" {
 					t.Fatalf("%s is not set but MOLE_TEST_REQUIRE_DB is: the %s engine was meant to be tested", tc.env, tc.name)
 				}
@@ -84,17 +74,16 @@ func TestMigrateServerEngines(t *testing.T) {
 			if err != nil {
 				t.Fatalf("Open %s: %v", tc.name, err)
 			}
-			// Drop first so a reused CI database does not hide a migration that only
-			// succeeds against an already-correct schema.
+			// Drop first so a reused CI database does not hide a migration that only succeeds
+			// against an existing schema.
 			_ = db.Migrator().DropTable(allTables()...)
 			assertSchemaUsable(t, db)
 		})
 	}
 }
 
-// assertSchemaUsable migrates the schema and then exercises it: AutoMigrate
-// succeeding proves the DDL is accepted, but not that a row survives a round trip
-// with its timestamp intact, which is the failure mode a missing parseTime produces.
+// assertSchemaUsable migrates the schema and then round-trips rows. AutoMigrate
+// succeeding does not prove a timestamp survives, which a missing parseTime breaks.
 func assertSchemaUsable(t *testing.T, db *gorm.DB) {
 	t.Helper()
 
@@ -106,8 +95,7 @@ func assertSchemaUsable(t *testing.T, db *gorm.DB) {
 		t.Fatalf("AutoMigrate (second run): %v", err)
 	}
 
-	// The tunnel's client must exist first: Postgres and MySQL enforce the foreign key,
-	// SQLite does not.
+	// Postgres and MySQL enforce the foreign key to the tunnel's client. SQLite does not.
 	if err := db.Create(&model.Client{ID: "cli-1", OwnerID: "o", Name: "cli"}).Error; err != nil {
 		t.Fatalf("create client: %v", err)
 	}
@@ -123,14 +111,13 @@ func assertSchemaUsable(t *testing.T, db *gorm.DB) {
 	if got.Name != want.Name || got.Mode != want.Mode || got.Target != want.Target {
 		t.Errorf("round trip = %+v, want name/mode/target from %+v", got, want)
 	}
-	// A zero timestamp means the column did not scan, which is what a MySQL DSN
-	// without parseTime produces -- and it fails as a silent data fault, not an error.
+	// A zero timestamp means the column did not scan, which is what a MySQL DSN without
+	// parseTime produces, without an error.
 	if got.CreatedAt.IsZero() {
 		t.Error("CreatedAt is zero after round trip: timestamps are not scanning")
 	}
 
-	// The unique index has to be real, not merely accepted as DDL: a credential table
-	// whose uniqueness is not enforced is a correctness problem, not a schema detail.
+	// The unique index has to be enforced and not merely accepted as DDL.
 	if err := db.Create(&token{Value: "dup", OwnerID: "o"}).Error; err != nil {
 		t.Fatalf("create token: %v", err)
 	}

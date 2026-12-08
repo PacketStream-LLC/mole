@@ -1,12 +1,8 @@
 package tower
 
-// Management endpoints backing the admin UI.
-//
-// Every handler here is owner-scoped through the same seams the agent endpoints
-// use: the Resolver supplies the calling principal, and the ownership Store decides
-// which resources that principal may see. An admin sees every owner's resources;
-// anyone else sees only their own. There is deliberately no separate "admin API key"
-// path -- that would be a second, weaker way in.
+// Management endpoints backing the admin UI. They are owner-scoped through the
+// Resolver and the ownership Store, like the agent endpoints: an admin sees every
+// owner's resources, anyone else only their own.
 
 import (
 	"context"
@@ -24,7 +20,6 @@ import (
 	"gorm.io/gorm"
 )
 
-// registerManagementRoutes wires the management operations onto the API.
 func (s *Server) registerManagementRoutes(api huma.API) {
 	huma.Register(api, huma.Operation{
 		OperationID: "get-tower-info",
@@ -99,8 +94,8 @@ type towerInfoOutput struct {
 
 func (s *Server) handleTowerInfo(ctx context.Context, _ *struct{}) (*towerInfoOutput, error) {
 	p := principalFromContext(ctx)
-	// Capability, not provider name: the UI should ask "can accounts be managed
-	// here", so it keeps working if another provider grows the same ability.
+	// A capability check, not a provider name, so the UI works with any provider that
+	// can manage accounts.
 	_, userMgmt := s.provider.(auth.UserAdministrator)
 	_, tokenMgmt := s.provider.(auth.TokenAdministrator)
 	var profile *protocol.PrincipalProfile
@@ -182,7 +177,6 @@ func (s *Server) handleListClients(ctx context.Context, in *listClientsInput) (*
 	return &listClientsOutput{Body: out}, nil
 }
 
-// clientInfo reports a client row as the management API lists it.
 func (s *Server) clientInfo(ctx context.Context, c model.Client, global bool) protocol.ClientInfo {
 	var tunnelCount int64
 	s.db.WithContext(ctx).Model(&model.Tunnel{}).Where("client_id = ?", c.ID).Count(&tunnelCount)
@@ -204,8 +198,7 @@ func (s *Server) clientInfo(ctx context.Context, c model.Client, global bool) pr
 	if connected {
 		info.ServerID = conn.serverAttachment()
 	}
-	// Only disclose the owner to callers who can see across owners; an
-	// owner-scoped caller already knows its own and gains nothing.
+	// The owner is disclosed only to callers who can see across owners.
 	if global {
 		info.OwnerID = c.OwnerID
 	}
@@ -223,9 +216,8 @@ type updateClientOutput struct {
 	Body protocol.ClientInfo
 }
 
-// handleUpdateClient renames a client. The client keeps reporting its own name on
-// every reconnect, so the rename is pinned rather than written over that: an empty
-// name unpins it and the client is listed under what it reports again.
+// handleUpdateClient renames a client. The client reports its own name on every
+// reconnect, so a rename is pinned; an empty name unpins it.
 func (s *Server) handleUpdateClient(ctx context.Context, in *updateClientInput) (*updateClientOutput, error) {
 	p := principalFromContext(ctx)
 	if err := s.authorizeMutation(ctx, p, ownership.KindClient, in.ID); err != nil {
@@ -239,8 +231,8 @@ func (s *Server) handleUpdateClient(ctx context.Context, in *updateClientInput) 
 		name := strings.TrimSpace(*in.Body.Name)
 		updates := map[string]any{"name": name, "renamed": true}
 		if name == "" {
-			// A row registered before names were reported apart has none to return
-			// to; it keeps its name until the client next registers.
+			// A row with no reported name has nothing to return to; it keeps its name until the
+			// client next registers.
 			updates = map[string]any{"renamed": false}
 			if c.ReportedName != "" {
 				updates["name"] = c.ReportedName
@@ -275,9 +267,8 @@ func (s *Server) handleListServers(ctx context.Context, in *listServersInput) (*
 
 	q := s.db.WithContext(ctx).Model(&model.Server{})
 	if !global {
-		// Users see only public servers -- the ones a client can be given. Whether a
-		// server is public is known only while it is connected, so a disconnected one
-		// is hidden from them too.
+		// Users see only servers a client can be given. That is known only while a server
+		// is connected, so a disconnected one is hidden too.
 		publicIDs := s.hub.ingressServerIDs()
 		if len(publicIDs) == 0 {
 			return &listServersOutput{Body: protocol.ListServersResponse{}}, nil
@@ -336,11 +327,8 @@ type deleteOutput struct {
 	Status int
 }
 
-// authorizeMutation checks that the caller may modify the resource. Global-reach
-// callers may modify anything; everyone else must own it. An ownership backend
-// error denies the request.
-//
-// It reports 404 rather than 403 for a resource the caller does not own, matching
+// authorizeMutation lets global-reach callers modify anything; everyone else must
+// own the resource, and ownership backend errors deny. Not owning it is a 404, as on
 // the read endpoints: whether an id exists is itself information.
 func (s *Server) authorizeMutation(ctx context.Context, p auth.Principal, kind ownership.Kind, id string) error {
 	if s.hasGlobalReach(ctx, p) {
@@ -356,13 +344,9 @@ func (s *Server) authorizeMutation(ctx context.Context, p auth.Principal, kind o
 	return nil
 }
 
-// checkCreateLimit refuses creating one more resource of kind for ownerID when the
-// ownership store bounds that count and the owner is at it.
-//
-// It runs BEFORE anything is written, so a refusal leaves no row behind. An admin
-// bypasses it, as does an empty owner (nothing is attributed, so nothing counts),
-// and a store with no Limiter has no limit at all. Any failure to obtain an answer
-// refuses the creation: an unknown count must not become an unlimited one.
+// checkCreateLimit refuses one more resource of kind when the owner is at the
+// ownership store's limit. It runs before anything is written. Admins, an empty
+// owner and a store without a Limiter have no limit; a backend failure refuses.
 func (s *Server) checkCreateLimit(ctx context.Context, p auth.Principal, ownerID string, kind ownership.Kind) error {
 	if s.hasGlobalReach(ctx, p) || ownerID == "" {
 		return nil
@@ -386,8 +370,7 @@ func (s *Server) handleDeleteClient(ctx context.Context, in *deleteInput) (*dele
 		return nil, err
 	}
 
-	// Collect the tunnel ids before deleting so their ownership records can be
-	// withdrawn from the store afterwards.
+	// Collected before the delete so their ownership records can be withdrawn afterwards.
 	var tunnelIDs []string
 	if err := s.db.WithContext(ctx).Model(&model.Tunnel{}).
 		Where("client_id = ?", in.ID).Pluck("id", &tunnelIDs).Error; err != nil {
@@ -406,18 +389,15 @@ func (s *Server) handleDeleteClient(ctx context.Context, in *deleteInput) (*dele
 	s.unregisterDeleted(ctx, ownership.KindTunnel, tunnelIDs...)
 	s.unregisterDeleted(ctx, ownership.KindClient, in.ID)
 
-	// Drop the agent's RPC socket so it cannot keep operating on a deleted
-	// identity; it will fail re-authorization if it reconnects.
+	// A deleted identity must not keep operating; it fails authorization if it reconnects.
 	if conn, ok := s.hub.client(in.ID); ok {
 		conn.disconnect()
 	}
 	return &deleteOutput{Status: http.StatusNoContent}, nil
 }
 
-// handleDeleteServer deletes a server. It requires ADMIN, like registering one: a
-// server carries every owner's relayed tunnels, so whoever could remove it could cut
-// off all of them. Owning the server does not count -- an owner only ever came from
-// the scope an admin happened to register it under.
+// handleDeleteServer requires an admin, like registering one: a server carries every
+// owner's relayed tunnels. Owning the server does not count.
 func (s *Server) handleDeleteServer(ctx context.Context, in *deleteInput) (*deleteOutput, error) {
 	p := principalFromContext(ctx)
 	if !p.Admin {
@@ -490,15 +470,9 @@ func (s *Server) handleDeleteTunnel(ctx context.Context, in *deleteInput) (*dele
 	return &deleteOutput{Status: http.StatusNoContent}, nil
 }
 
-// unregisterDeleted withdraws the ownership records of resources whose rows were
-// already deleted.
-//
-// It runs after the delete has committed, so a failure here must not fail the
-// request: the resource is gone, and answering 500 tells the caller the delete did
-// not happen when it did -- the console then shows an error for a delete that
-// succeeded, and the tunnel delete skipped pushing the client its new assignment. A
-// leftover record names a resource that no longer exists, which grants nothing, so
-// it is logged for cleanup instead, as the reaper and sweeper already do.
+// unregisterDeleted withdraws the ownership records of rows already deleted. A
+// failure is logged, not returned: the delete happened, and a leftover record names
+// nothing and grants nothing.
 func (s *Server) unregisterDeleted(ctx context.Context, kind ownership.Kind, ids ...string) {
 	if len(ids) == 0 {
 		return
@@ -508,7 +482,6 @@ func (s *Server) unregisterDeleted(ctx context.Context, kind ownership.Kind, ids
 	}
 }
 
-// applyPage applies limit/offset when set.
 func applyPage(q *gorm.DB, limit, offset int) *gorm.DB {
 	if limit > 0 {
 		q = q.Limit(limit)

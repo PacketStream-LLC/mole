@@ -14,7 +14,6 @@ import (
 	"github.com/go-jose/go-jose/v4"
 )
 
-// signedToken signs claims with key the way an issuer does.
 func signedToken(t *testing.T, key *rsa.PrivateKey, claims map[string]any) string {
 	t.Helper()
 	signer, err := jose.NewSigner(jose.SigningKey{Algorithm: jose.PS256, Key: jose.JSONWebKey{Key: key, KeyID: "k1"}}, nil)
@@ -44,8 +43,7 @@ func keySetHandler(key *rsa.PrivateKey, hits *atomic.Int32) http.HandlerFunc {
 	}
 }
 
-// JWKSURL replaces the jwks_uri the discovery document names: keys come from the
-// override, and the discovered location is never fetched.
+// JWKSURL replaces the discovered jwks_uri, which is never fetched.
 func TestJWTVerifierFetchesKeysFromJWKSURLOverride(t *testing.T) {
 	key, err := rsa.GenerateKey(rand.Reader, 2048)
 	if err != nil {

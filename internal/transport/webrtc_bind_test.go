@@ -28,7 +28,6 @@ func TestParseICEBind(t *testing.T) {
 	}
 }
 
-// candidateRecorder collects the ICE candidates one side sends.
 type candidateRecorder struct {
 	mu         sync.Mutex
 	candidates []string
@@ -50,9 +49,8 @@ func (r *candidateRecorder) all() []string {
 	return append([]string(nil), r.candidates...)
 }
 
-// A listener meets a peer with the bind set for that peer's role: here a server
-// peer gets loopback only, while clients would get every address. Both ends connect
-// over the bound address and offer no candidate on any other.
+// A listener uses the bind set for the peer's role: a server peer gets
+// loopback only, and no candidate on any other address is offered.
 func TestWebRTCBindsByPeerRole(t *testing.T) {
 	sigListen, sigDial := newSignalerPair("agent-listen", "agent-dial")
 	sigDial.role = "server"
@@ -133,8 +131,7 @@ func TestWebRTCRefusesAForeignBind(t *testing.T) {
 	}
 }
 
-// A listener that serves only servers ignores a client's offer, and still answers a
-// server's.
+// A listener that serves only servers ignores a client's offer.
 func TestWebRTCAcceptsOnlyItsRoles(t *testing.T) {
 	sigListen, sigDial := newSignalerPair("agent-listen", "agent-dial")
 	tr := &webrtcTransport{}

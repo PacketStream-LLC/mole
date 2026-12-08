@@ -71,8 +71,7 @@ func idleCuttingProxy(t *testing.T, target string, idle time.Duration) string {
 	return "http://" + ln.Addr().String()
 }
 
-// An agent behind a proxy that cuts idle connections stays connected, because it
-// pings. Without the keepalive an idle daemon was dropped about once a minute.
+// An agent behind a proxy that cuts idle connections stays connected, because it pings.
 //
 // Not parallel: it shortens the package-wide keepalive interval.
 func TestKeepaliveSurvivesIdleCuttingProxy(t *testing.T) {

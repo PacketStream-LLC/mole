@@ -1,15 +1,9 @@
 #!/bin/sh
 # Start a mole client and make sure the tunnels a deployment wants exist.
 #
-# The tower is the single source of truth for tunnels, so a deployment cannot declare
-# one in the client's config file: it has to ASK THE TOWER for it. That is what this
-# script does, and it explains the ordering, which is the only subtle part.
-#
-# A tunnel is defined against a CLIENT ID, and the tower is what allocates one. So the
-# daemon starts FIRST and registers -- that is the moment this machine has an id at all
-# -- and only then can `mole tunnel add` name it. The daemon needs no restart to pick
-# the tunnel up: the tower pushes the new assignment down the connection it is already
-# holding.
+# Tunnels are defined on the tower against a client id, and the tower allocates that id
+# when the daemon registers. So the daemon starts first and `mole tunnel add` follows;
+# the tower pushes the new tunnel to the running daemon.
 #
 # Usage:
 #   mole-client-bootstrap.sh <name>=<target>[=<mode>]...
@@ -42,20 +36,14 @@ fi
 # shellcheck disable=SC2086
 mole daemon ${CONFIG_ARGS} &
 DAEMON_PID=$!
-# Forward a stop to the daemon: it is a child rather than PID 1 here, so it would
-# otherwise be killed abruptly instead of shutting down.
+# Forward a stop to the daemon: as a child, not PID 1, it would otherwise be killed
+# abruptly.
 trap 'kill -TERM "${DAEMON_PID}" 2>/dev/null || true' TERM INT
 
-# provision defines one tunnel, retrying until the client has registered.
-#
-# `mole tunnel add` needs a client id, which comes from the state file the daemon writes
-# once the tower issues one, so the first attempts legitimately fail and are retried.
-#
-# `tunnel add` is also what decides whether the tunnel is already there: the tower
-# answers 409 CONFLICT for a name this CLIENT already has, which is exactly the question
-# being asked. Listing instead would be wrong -- before registration there is no client
-# id to scope a listing to, so a same-named tunnel on somebody else's client would read
-# as ours.
+# provision defines one tunnel, retrying until the client has registered: `mole tunnel
+# add` needs the client id from the state file the daemon writes. The tower answers 409
+# for a name this client already has, which is how an existing tunnel is detected.
+# Listing would be wrong: before registration there is no client id to scope it to.
 provision() {
     spec="$1"
     name="${spec%%=*}"

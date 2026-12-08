@@ -10,8 +10,7 @@ import (
 	"github.com/PacketStream-LLC/mole/internal/transport"
 )
 
-// fakeConn is a MessageConn that only records whether it was closed. The hub's
-// displacement behaviour is about which socket ends up closed, so nothing else is needed.
+// fakeConn is a MessageConn that only records whether it was closed.
 type fakeConn struct {
 	mu       sync.Mutex
 	closed   bool
@@ -52,13 +51,8 @@ func newTestConn(id string, role protocol.Role) (*rpcConn, *fakeConn) {
 	}, f
 }
 
-// A second socket for one client id displaces the first, AND closes it.
-//
-// Closing is the part that matters. The tower reaches an agent by looking its id up here,
-// so the displaced socket is already unreachable the moment it leaves the map -- but
-// without a close the agent on the far end never learns that, and goes on believing it is
-// serving its tunnels while nothing can be brokered to it. Nothing anywhere reports a
-// problem, which is the worst shape a failure can take.
+// A second socket for one client id displaces the first and closes it. Without the
+// close the displaced agent never learns that nothing can be brokered to it.
 func TestHubAddClosesTheSocketItDisplaces(t *testing.T) {
 	h := newHub()
 	first, firstConn := newTestConn("client-1", protocol.RoleClient)
@@ -79,8 +73,7 @@ func TestHubAddClosesTheSocketItDisplaces(t *testing.T) {
 	}
 }
 
-// The same for servers, which collide the same way and matter more: a server carries
-// other owners' tunnels, so a silently-unreachable one takes down more than its own.
+// The same for servers, where it matters more: a server carries other owners' tunnels.
 func TestHubAddClosesTheServerSocketItDisplaces(t *testing.T) {
 	h := newHub()
 	first, firstConn := newTestConn("server-1", protocol.RoleServer)
@@ -97,11 +90,8 @@ func TestHubAddClosesTheServerSocketItDisplaces(t *testing.T) {
 	}
 }
 
-// Re-adding the SAME socket is not a displacement.
-//
-// An agent may send more than one hello on one connection (a re-announce arrives the same
-// way), and closing its own socket in response would turn a harmless duplicate into a
-// disconnect.
+// Re-adding the same socket is not a displacement: an agent may send more than one
+// hello on one connection.
 func TestHubAddIsIdempotentForOneSocket(t *testing.T) {
 	h := newHub()
 	only, conn := newTestConn("client-1", protocol.RoleClient)
@@ -117,8 +107,6 @@ func TestHubAddIsIdempotentForOneSocket(t *testing.T) {
 	}
 }
 
-// Distinct ids do not interfere, which is what makes the ephemeral consumer identity a
-// fix rather than a workaround: each consumer is its own id, so none displaces anything.
 func TestHubDisconnectUserClosesOnlyThatUsersSockets(t *testing.T) {
 	t.Parallel()
 	h := newHub()

@@ -7,11 +7,9 @@ import (
 	"github.com/PacketStream-LLC/mole/internal/protocol"
 )
 
-// hub tracks connected agent RPC sockets and pending brokered sessions.
-//
-// In a cluster it also holds the agents connected to the OTHER towers, as remote
-// stand-ins (see cluster.go). Lookups and listings see both, preferring this tower's
-// own socket when an agent briefly appears in both while it moves.
+// hub tracks connected agent RPC sockets. In a cluster it also holds the other
+// towers' agents as remote stand-ins (see cluster.go); this tower's own socket wins
+// when an agent appears in both.
 type hub struct {
 	mu      sync.RWMutex
 	clients map[string]*rpcConn // client_id -> rpc
@@ -87,7 +85,6 @@ func (h *hub) remoteMap(role protocol.Role) map[string]*rpcConn {
 	return h.remoteClients
 }
 
-// setRemote records another tower's agent.
 func (h *hub) setRemote(c *rpcConn) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -124,34 +121,10 @@ func (h *hub) replaceRemote(conns []*rpcConn) {
 	h.mu.Unlock()
 }
 
-// add registers an agent's RPC socket, replacing any socket already held for that id.
-//
-// One socket per id is the invariant everything else here depends on: the tower reaches
-// an agent by looking its id up in one of these maps, so two live sockets for one id
-// would make "which one" a matter of who connected last.
-//
-// A displaced socket is CLOSED rather than merely dropped from the map, which is the
-// difference between a visible failure and a silent one. Dropping it alone left the
-// previous agent connected and believing it was reachable while the tower could no
-// longer find it -- and since remove() matches on the pointer, the replacement's own
-// disconnect then cleared the entry entirely, so every tunnel that agent served stayed
-// dark with nothing anywhere reporting a problem. Closing it makes the displaced agent
-// observe the drop instead, which is something it can act on rather than something it
-// cannot see: client.Run selects on the RPC closing and returns an error, so `mole
-// daemon` exits and a service manager restarts it.
-//
-// Replacing rather than REFUSING the new socket is deliberate, and it is the safe
-// direction of the two. A socket the tower still holds is not evidence the agent is
-// alive: a client that lost power or had its network dropped leaves a half-open
-// connection here that produces no read error until the OS gives up on it, which can be
-// many minutes. Refusing would make that stale entry lock the real agent out of
-// reconnecting for exactly as long -- turning the common case (an agent coming back)
-// into the failure, to protect against a case that means somebody duplicated a state
-// file. Consumers no longer collide here at all: see the ephemeral identity in
-// pkg/cli/client.go.
-//
-// In a cluster the rule spans towers: a socket for the same agent held by another tower
-// is displaced too, by asking that tower to drop it.
+// add registers an agent's RPC socket. One socket per id is the invariant, so an
+// earlier socket for the same id, here or on another tower, is disconnected and its
+// agent sees the drop. The new socket wins because a held socket may be half-open
+// and would otherwise lock the real agent out of reconnecting.
 func (h *hub) add(c *rpcConn) {
 	h.mu.Lock()
 	var displaced []*rpcConn
@@ -216,24 +189,19 @@ func (h *hub) disconnectUser(userID string) int {
 	return len(owned)
 }
 
-// client returns the live RPC socket for an exporting client, if connected.
 func (h *hub) client(id string) (*rpcConn, bool) {
 	h.mu.RLock()
 	defer h.mu.RUnlock()
 	return h.lookup(h.clients, h.remoteClients, id)
 }
 
-// server returns the live RPC socket for a server, if connected.
 func (h *hub) server(id string) (*rpcConn, bool) {
 	h.mu.RLock()
 	defer h.mu.RUnlock()
 	return h.lookup(h.servers, h.remoteServers, id)
 }
 
-// agent returns the live RPC socket for an agent of either role.
-//
-// Signaling is routed by id alone: a WebRTC peer is identified by who it is, not by
-// whether it happens to be a client or a server.
+// agent looks up either role: signaling is routed by id alone.
 func (h *hub) agent(id string) (*rpcConn, bool) {
 	h.mu.RLock()
 	defer h.mu.RUnlock()
@@ -243,8 +211,7 @@ func (h *hub) agent(id string) (*rpcConn, bool) {
 	return h.lookup(h.servers, h.remoteServers, id)
 }
 
-// ingressServers returns every connected server a client may be given now: one that
-// allows ingress, and is not in maintenance or draining.
+// ingressServers returns the connected servers a client may be given now.
 func (h *hub) ingressServers() []*rpcConn {
 	h.mu.RLock()
 	defer h.mu.RUnlock()
@@ -286,8 +253,8 @@ func (h *hub) disconnectAll() {
 	}
 }
 
-// serverIDs returns the id of every server connected to THIS tower. Each tower vouches
-// only for the sockets it holds.
+// serverIDs lists the servers connected to this tower. Each tower vouches only for
+// the sockets it holds.
 func (h *hub) serverIDs() []string {
 	h.mu.RLock()
 	defer h.mu.RUnlock()
@@ -298,7 +265,6 @@ func (h *hub) serverIDs() []string {
 	return ids
 }
 
-// attachedClients returns every connected client that holds a session to a server.
 func (h *hub) attachedClients() []*rpcConn {
 	h.mu.RLock()
 	defer h.mu.RUnlock()
@@ -323,18 +289,9 @@ func (h *hub) clientsAttachedTo(serverID string) []*rpcConn {
 	return attached
 }
 
-// serverForReason returns the server an exporting client holds its outbound session
-// to, if that client is connected and attached and the server is still connected,
-// and otherwise reports WHY there is none.
-//
-// Both halves matter: the client's attachment names a server, and that server must
-// still be here to open a stream back down the held session.
-//
-// The reasons are genuinely different problems with different fixes -- the exporting
-// client is offline, or it is online but has attached to nothing, or the server it
-// attached to has gone away -- and collapsing them into "no server available" leaves an
-// operator to guess which. A consumer is told the same thing either way, since it may not
-// learn about other owners' agents; the distinction is for the tower's own diagnostics.
+// serverForReason returns the server an exporting client is attached to, or why
+// there is none. The server must still be connected to open a stream down the held
+// session.
 func (h *hub) serverForReason(clientID string) (*rpcConn, string, bool) {
 	h.mu.RLock()
 	defer h.mu.RUnlock()
@@ -363,23 +320,8 @@ func (h *hub) serverForReason(clientID string) (*rpcConn, string, bool) {
 	return s, "", true
 }
 
-// entryServerFor picks which server a CONSUMER should be pointed at in order to reach
-// the given exporting client, preferring one that needs no mesh hop.
-//
-// It returns the entry server the consumer dials and, when that is not the server
-// holding the exporter's session, the peer it has to forward to. Both are needed
-// together because the choice is one decision: whether the near server can serve the
-// session itself, and if not, which far server it must hand it to.
-//
-// The exporter's own server is preferred whenever the consumer can dial it, so the
-// common case costs nothing. A mesh hop is a fallback for when it cannot -- the two
-// servers may share a transport the consumer does not have, which is exactly the
-// situation where forwarding is the only path there is.
-// It also returns why, when there is no path, so the tower can log something more
-// actionable than the message a consumer is given.
-// entryAllowed reports whether consumer may enter the mesh through srv. A client
-// coming in is ingress, which only a server allowing it takes; a server consuming a
-// tunnel is already inside the mesh and may enter anywhere.
+// A client coming in is ingress, which only a server allowing it takes. A server
+// consuming a tunnel is already inside the mesh and may enter anywhere.
 func entryAllowed(srv, consumer *rpcConn) bool {
 	return consumer.role != protocol.RoleClient || srv.allowsIngress()
 }
@@ -389,14 +331,11 @@ func (h *hub) entryServerFor(consumer *rpcConn, clientID string) (entry, exporte
 	if !ok {
 		return nil, nil, reason, false
 	}
-	// Direct: the consumer can dial the server that holds the exporter's session. No
-	// hop, no extra round trip, unchanged from before the mesh existed.
+	// The consumer can dial the server holding the exporter's session, so no hop.
 	if _, dialable := exporterServer.pickEndpoint(consumer); dialable && entryAllowed(exporterServer, consumer) {
 		return exporterServer, exporterServer, "", true
 	}
-	// Otherwise look for a server the consumer CAN dial which can in turn dial the
-	// exporter's server. Both legs have to work, so both are checked here rather than
-	// leaving the second to fail at connect time.
+	// Both legs are checked here so the second does not fail at connect time.
 	h.mu.RLock()
 	defer h.mu.RUnlock()
 	// Compared by id: in a cluster the record standing for a remote server is replaced
@@ -413,10 +352,8 @@ func (h *hub) entryServerFor(consumer *rpcConn, clientID string) (entry, exporte
 		}
 		return cand, exporterServer, "", true
 	}
-	// The exporter's server exists and is reachable, but not by this consumer, and no
-	// other server can bridge the two. That is a transport mismatch, which is a
-	// different problem from anything being offline: a consumer that can only dial
-	// websocket cannot reach a TCP-only server.
+	// The exporter's server is reachable, but not by this consumer: a transport
+	// mismatch, not an outage.
 	return nil, nil, "the exporting client's server (" + exporterServer.id +
 		") advertises no transport this consumer can dial (" +
 		strings.Join(consumer.transports, ", ") + "), and no other server can bridge to it", false

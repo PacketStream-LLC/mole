@@ -15,12 +15,8 @@ import { Button, buttonVariants } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 
 /**
- * ConfirmButton gates a destructive action behind a dialog that states the
- * consequence.
- *
- * The consequence is the whole reason to confirm: deleting a client also removes the
- * tunnels it exports, and revoking a token stops whichever agent is using it. A
- * generic "are you sure" would hide exactly the part worth reading.
+ * ConfirmButton gates a destructive action behind a dialog that states its consequence,
+ * e.g. deleting a client also removes the tunnels it exports.
  */
 export function ConfirmButton({
   label,

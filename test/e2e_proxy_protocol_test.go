@@ -137,7 +137,7 @@ func TestProxyProtocolCarriesTheEndUser(t *testing.T) {
 				t.Fatalf("header %+v, want a v%d PROXY over TCPv4", h, wantVersion)
 			}
 			src, dst := h.SourceAddr.(*net.TCPAddr), h.DestinationAddr.(*net.TCPAddr)
-			// The consumer's own end of its connection to the server.
+			// The source is the consumer's own end of its connection to the server.
 			if want := conn.LocalAddr().String(); src.String() != want {
 				t.Errorf("source %s, want the consumer's address %s", src, want)
 			}
@@ -148,8 +148,8 @@ func TestProxyProtocolCarriesTheEndUser(t *testing.T) {
 	}
 }
 
-// Through the mesh, the target still learns the end user and the server the user
-// entered at. The hop between the two servers is the mesh's own and stays out of it.
+// Through the mesh, the target still learns the end user and the server the user entered
+// at, not the hop between the two servers.
 func TestProxyProtocolHidesTheMesh(t *testing.T) {
 	t.Parallel()
 	const token = "test-token"
@@ -218,10 +218,10 @@ func TestProxyProtocolHidesTheMesh(t *testing.T) {
 	}
 }
 
-// A front proxy that accepted the user's connection itself -- dialing a
-// tunnel in-process -- names the user it connects for. Signed in as an admin it is
-// believed: the target's PROXY header and the traffic statistics carry the user, not
-// the proxy. An ordinary consumer naming someone is not.
+// A front proxy that accepted the user's connection itself and dials a tunnel in-process
+// names the user it connects for. Signed in as an admin it is believed: the target's
+// PROXY header and the traffic statistics carry the user. An ordinary consumer naming
+// someone is not.
 func TestFrontProxyNamesTheEndUser(t *testing.T) {
 	t.Parallel()
 	const admin = "test-token"
@@ -253,7 +253,7 @@ func TestFrontProxyNamesTheEndUser(t *testing.T) {
 			waitForServerTransports(t, ctx, towerURL, admin, "server", transport.NameTCP)
 
 			// The exporter and the consumer share one owner, so an ordinary consumer can
-			// reach the tunnel at all.
+			// reach the tunnel.
 			token := admin
 			if !tc.trusted {
 				var out protocol.CreateTokenResponse
@@ -389,8 +389,8 @@ func TestServerBehindProxyProtocolBalancer(t *testing.T) {
 }
 
 // Servers sharing one public URL behind the balancer forward a connection meant for
-// another server to it directly. That peer's listener requires a PROXY header too, so
-// the forwarding server writes one -- naming the balancer's client, not itself.
+// another server to it directly. That peer's listener requires a PROXY header too, so the
+// forwarding server writes one naming the balancer's client.
 func TestSharedURLForwardKeepsTheClient(t *testing.T) {
 	t.Parallel()
 	const token = "test-token"
@@ -418,7 +418,7 @@ func TestSharedURLForwardKeepsTheClient(t *testing.T) {
 		})
 		waitForServerTransports(t, ctx, towerURL, token, name, transport.NameWebSocket)
 	}
-	// A takes no new work, so everything is served by B -- through A's forward.
+	// A takes no new work, so everything is served by B through A's forward.
 	a, _ := serverIDByName(t, ctx, towerURL, token, "server-a")
 	if status := apiPutJSONInto(t, ctx, towerURL, token, "/v1/servers/"+a.ID+"/maintenance",
 		protocol.SetServerMaintenanceRequest{Maintenance: true}, nil); status != http.StatusOK {
@@ -493,8 +493,8 @@ func TestTowerBehindProxyProtocolBalancer(t *testing.T) {
 	if status, err := get(true); err != nil || status != http.StatusOK {
 		t.Fatalf("a request behind the balancer got %d, %v", status, err)
 	}
-	// Refused: the connection is dropped, or answered 400 by the HTTP server that
-	// could not read a request out of it -- never served.
+	// Refused means the connection is dropped, or answered 400 by the HTTP server that
+	// could not read a request out of it.
 	if status, err := get(false); err == nil && status == http.StatusOK {
 		t.Fatal("a request without a PROXY header was served")
 	}

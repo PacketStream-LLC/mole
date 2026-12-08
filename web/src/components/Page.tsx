@@ -1,16 +1,9 @@
 import type { ReactNode } from "react";
 
 /**
- * Page is the shared frame for a routed page: one padding rhythm, one place for the
- * lead sentence and the primary action.
- *
- * The page is not titled here. SiteHeader already names it, and it stays on screen
- * when the page scrolls, so repeating the word directly beneath it would cost a line
- * and say nothing.
- *
- * The lead sentence is not decoration. Reachability here is derived rather than
- * reported, and each page uses it to say what it derived and from what -- otherwise
- * the operator has to trust a status word with no stated basis.
+ * Page is the shared frame for a routed page: padding, the lead sentence and the primary
+ * action. It has no title because SiteHeader already names the page. The lead sentence
+ * says what the page derived and from what, since the tower does not report reachability.
  */
 export function Page({
   description,

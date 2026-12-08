@@ -6,14 +6,11 @@
 #   3. waits for the socket to appear, then
 #   4. execs nginx, which reverse-proxies HTTP to that socket.
 #
-# The client role lives in the `mole` binary (export/list are root subcommands);
-# the server role lives in `mole-server server`. mole_cmd builds the right
-# invocation for the configured role.
+# The client role is the `mole` binary, the server role `mole-server server`; mole_cmd
+# builds the invocation.
 #
-# Credentials come from env. A client consumes as a USER, so with MOLE_USERNAME set
-# it signs in first and the stored session is what subsequent commands use; the
-# server role needs an admin MOLE_TOKEN, because registering a server identity
-# requires admin. No JSON config file is required for a consumer either way.
+# Credentials come from env: with MOLE_USERNAME set a client signs in first; the server
+# role needs an admin MOLE_TOKEN.
 set -eu
 
 ROLE="${MOLE_ROLE:-client}"
@@ -33,8 +30,7 @@ if [ -n "${MOLE_USERNAME:-}" ]; then
     done
 fi
 
-# mole_cmd prints the binary + leading subcommands for the configured role, so
-# callers can append the actual verb (list/export) and its flags.
+# mole_cmd prints the binary and leading subcommands for the configured role.
 mole_cmd() {
     if [ "$ROLE" = "server" ]; then
         echo "mole-server server"
@@ -68,11 +64,9 @@ if [ -z "$TUNNEL_ID" ]; then
 fi
 echo "mole-nginx: tunnel id=$TUNNEL_ID -> $SOCK"
 
-# Export the tunnel to the UDS in the background.
 $(mole_cmd) export "$TUNNEL_ID" --uds "$SOCK" &
 EXPORT_PID=$!
 
-# Wait for the socket to exist (export listener bound).
 i=0
 while [ ! -S "$SOCK" ]; do
     if ! kill -0 "$EXPORT_PID" 2>/dev/null; then

@@ -18,11 +18,9 @@ func (a *Agent) Dial(ctx context.Context, tunnelID string) (net.Conn, error) {
 }
 
 // DialFrom dials a tunnel on behalf of an end user: src is where the user connected
-// from and dst the address it reached, as a front proxy that accepted the user's
-// connection saw them. They stand in for this agent's own address in traffic
-// statistics and in the tunnel's PROXY protocol header -- but only when this agent
-// signed in with an administrative credential; otherwise the tower does not let the
-// serving side believe them, and they are ignored. Zero values name no one.
+// from and dst the address it reached, as a front proxy saw them. They replace this
+// agent's own address in traffic statistics and the PROXY protocol header, but only
+// when this agent signed in with an administrative credential. Zero values name no one.
 func (a *Agent) DialFrom(ctx context.Context, tunnelID string, src, dst netip.AddrPort) (net.Conn, error) {
 	o := dialOrigin{src: src, dst: dst}
 	if cached, ok := a.brokers.reusable(tunnelID); ok {

@@ -17,8 +17,8 @@ import (
 	"github.com/PacketStream-LLC/mole/pkg/molesdk"
 )
 
-// trafficReportEvery makes servers in these tests report quickly, so a test waits on
-// the tower rather than on a 15-second timer.
+// trafficReportEvery makes servers in these tests report quickly, so a test does not wait
+// on the 15-second default.
 const trafficReportEvery = config.Duration(200 * time.Millisecond)
 
 // pump writes n bytes through an echo tunnel and reads them back, so n bytes cross the
@@ -64,8 +64,8 @@ func waitForTraffic(t *testing.T, ctx context.Context, towerURL, token string, p
 	return last
 }
 
-// TestRelayedTrafficIsCounted sends a known number of bytes through a relayed tunnel
-// and expects the tower to report exactly that many, in each direction, for the tunnel.
+// TestRelayedTrafficIsCounted sends a known number of bytes through a relayed tunnel and
+// expects the tower to report that many, in each direction, for the tunnel.
 func TestRelayedTrafficIsCounted(t *testing.T) {
 	t.Parallel()
 	const token = "test-token"
@@ -125,9 +125,9 @@ func TestMeshedTrafficIsCountedOncePerSession(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
-	// The same topology as TestMeshReachesATunnelExportedThroughAnotherServer: B speaks
-	// only TCP and holds the exporter; A speaks only websocket, as does the consumer, so
-	// the session has to enter at A and be forwarded to B.
+	// The topology of TestMeshReachesATunnelExportedThroughAnotherServer: B speaks only
+	// TCP and holds the exporter; A speaks only websocket, as does the consumer, so the
+	// session has to enter at A and be forwarded to B.
 	startServerAgentCfg(t, ctx, config.ServerConfig{
 		TowerURL:         towerURL,
 		Token:            token,
@@ -176,7 +176,7 @@ func TestMeshedTrafficIsCountedOncePerSession(t *testing.T) {
 	pump(t, conn, size)
 	_ = conn.Close()
 
-	// Every server's work: the meshed session shows up on both client segments.
+	// With every leg included, the meshed session shows up on both client segments.
 	all := waitForTraffic(t, ctx, towerURL, token, url.Values{"group_by": {"leg"}, "leg": {"all"}},
 		func(r protocol.TrafficResponse) bool {
 			got := map[string]uint64{}
@@ -193,8 +193,8 @@ func TestMeshedTrafficIsCountedOncePerSession(t *testing.T) {
 		}
 	}
 
-	// The default view counts each session once: the pinning round trip on B alone,
-	// plus the meshed session once rather than twice.
+	// The default view counts each session once: the pinning round trip on B, plus the
+	// meshed session.
 	pinBytes := uint64(len("pin the exporter to server b"))
 	once := waitForTraffic(t, ctx, towerURL, token, url.Values{},
 		func(r protocol.TrafficResponse) bool { return len(r.Rows) == 1 })

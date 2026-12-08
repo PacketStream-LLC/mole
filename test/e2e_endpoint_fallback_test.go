@@ -9,13 +9,9 @@ import (
 	"github.com/PacketStream-LLC/mole/pkg/molesdk"
 )
 
-// A consumer that cannot reach the transport the tower picks falls back to the
-// server's other endpoints. On dev a consumer behind NAT was handed WebRTC to a server
-// in a pod, the data channel never opened, and every connection failed although the
-// server's websocket was right there.
-//
-// Here the server's TCP endpoint, which a consumer prefers over websocket, names
-// a host that cannot resolve; only the websocket one is reachable.
+// A consumer that cannot reach the transport the tower picks falls back to the server's
+// other endpoints. The server's TCP endpoint, which a consumer prefers, names a host that
+// cannot resolve; only the websocket one is reachable.
 func TestConsumerFallsBackToAnotherEndpointOfTheServer(t *testing.T) {
 	t.Parallel()
 	ctx, cancel := context.WithCancel(context.Background())

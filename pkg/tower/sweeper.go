@@ -8,12 +8,10 @@ import (
 	"github.com/PacketStream-LLC/mole/pkg/ownership"
 )
 
-// An ephemeral server deletes its own row when it stops cleanly. The sweeper handles
-// the one that did not: the tower notes when it last saw each ephemeral server
-// connected, and removes any that has stayed away longer than the server grace. The
-// grace is what keeps a server riding out a brief disconnect from losing its identity.
+// An ephemeral server deletes its own row when it stops cleanly. The sweeper removes
+// one that did not, once it has stayed away longer than the server grace, so a brief
+// disconnect does not cost a server its identity.
 
-// touchServers records that the given ephemeral servers are connected now.
 func (s *Server) touchServers(ctx context.Context, ids ...string) {
 	if len(ids) == 0 {
 		return
@@ -55,8 +53,6 @@ func (s *Server) startServerSweeper() {
 	}()
 }
 
-// sweepServers refreshes the connected ephemeral servers and removes the ones gone
-// for longer than grace.
 func (s *Server) sweepServers(ctx context.Context, now time.Time, grace time.Duration) {
 	connected := s.hub.serverIDs()
 	s.touchServers(ctx, connected...)

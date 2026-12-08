@@ -25,9 +25,8 @@ export interface Column<T> {
   header: string;
   render: (row: T) => ReactNode;
   /**
-   * Drop this column on a phone. Reserve it for context (ids, timestamps, owners):
-   * a column carrying identity or state must survive every viewport, because the
-   * narrow view is the one an operator reads mid-incident.
+   * Drop this column on a phone. Use it for context (ids, timestamps, owners); a column
+   * carrying identity or state must survive every viewport.
    */
   optional?: boolean;
   /** Drop even earlier, at the smallest widths. */
@@ -43,9 +42,9 @@ interface DataTableProps<T> {
   rowKey: (row: T) => string;
   isLoading?: boolean;
   error?: Error | null;
-  /** Shown when the resource genuinely has no rows. */
+  /** Shown when the resource has no rows. */
   empty: ReactNode;
-  /** Shown when a filter excluded everything, which is not the same as having none. */
+  /** Shown when a filter excluded everything. */
   noMatches?: ReactNode;
   filtered?: boolean;
 }
@@ -60,13 +59,9 @@ function colClass<T>(col: Column<T>): string {
 }
 
 /**
- * DataTable renders a listing with distinct loading, error, empty and no-matches
- * states. Those last two are separated deliberately: collapsing them makes a filter
- * with no hits look identical to an account with nothing in it, and makes a failed
- * request look like an empty deployment.
- *
- * Loading renders skeleton rows in the real column layout rather than a spinner, so
- * the page does not reflow when data arrives.
+ * DataTable renders a listing with distinct loading, error, empty and no-matches states,
+ * so a filter with no hits or a failed request never looks like an empty deployment.
+ * Loading renders skeleton rows in the real column layout so the page does not reflow.
  */
 export function DataTable<T>({
   columns,
@@ -93,8 +88,7 @@ export function DataTable<T>({
   return (
     <div className="bg-card overflow-hidden rounded-xl border">
       <Table>
-        {/* Header sits on a muted band, matching reUI's data-grid: it separates the
-            column labels from the rows without needing a heavier rule. */}
+        {/* A muted band, matching reUI's data-grid, sets the header apart without a rule. */}
         <TableHeader className="bg-muted/50">
           <TableRow className="hover:bg-transparent">
             {columns.map((col) => (
@@ -158,7 +152,7 @@ function NoMatches() {
   );
 }
 
-/** EmptyState is the shared shape for a genuinely empty resource. */
+/** EmptyState is the shared shape for an empty resource. */
 export function EmptyState({
   title,
   body,

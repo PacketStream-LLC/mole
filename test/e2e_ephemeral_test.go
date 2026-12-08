@@ -1,14 +1,7 @@
 package e2e
 
-// Ephemeral clients, and eviction.
-//
-// A client's identity normally outlives any single run: the tower keeps the row and an
-// operator removes it. That is wrong for a client that is not coming back -- a one-shot
-// container, a CI job -- which would leave a row behind on every run. --ephemeral makes
-// such a client remove its own.
-//
-// The other direction matters too: deleting an agent must actually stop it, or it carries
-// on serving an identity the tower no longer knows.
+// Ephemeral clients remove their own row on shutdown, for one-shot containers and CI
+// jobs. Deleting an agent from the tower must also stop it.
 
 import (
 	"context"
@@ -22,7 +15,6 @@ import (
 	"github.com/PacketStream-LLC/mole/pkg/molesdk"
 )
 
-// clientCount reports how many clients the tower holds.
 func clientCount(t *testing.T, ctx context.Context, towerURL, token string) int {
 	t.Helper()
 	list, status := apiGet[protocol.ListClientsResponse](t, ctx, towerURL, token, "/v1/clients")
@@ -32,8 +24,7 @@ func clientCount(t *testing.T, ctx context.Context, towerURL, token string) int 
 	return len(list.Clients)
 }
 
-// An ephemeral client removes its own row when it stops, so running it repeatedly leaves
-// nothing behind.
+// An ephemeral client removes its own row when it stops.
 func TestEphemeralClientRemovesItself(t *testing.T) {
 	t.Parallel()
 	const token = "test-token"
@@ -56,8 +47,7 @@ func TestEphemeralClientRemovesItself(t *testing.T) {
 		waitFor(t, func() bool { return clientCount(t, ctx, towerURL, token) == 1 },
 			"the ephemeral client to register")
 		stop()
-		// The deletion happens as the run winds down, so wait for it rather than
-		// assuming it completed the instant the context was cancelled.
+		// The deletion happens as the run winds down, after the context is cancelled.
 		waitFor(t, func() bool { return clientCount(t, ctx, towerURL, token) == 0 },
 			"the ephemeral client to remove itself")
 	}
@@ -83,8 +73,7 @@ func TestEphemeralClientPersistsNoIdentity(t *testing.T) {
 		Token:     token,
 		Name:      "one-shot",
 		Ephemeral: true,
-		// Deliberately SET: an ephemeral client must ignore it rather than write an id
-		// it is about to delete.
+		// Set on purpose: an ephemeral client must ignore it.
 		StateFile: stateFile,
 	})
 	waitFor(t, func() bool { return clientCount(t, ctx, towerURL, token) == 1 },
@@ -100,8 +89,7 @@ func TestEphemeralClientPersistsNoIdentity(t *testing.T) {
 	}
 }
 
-// An ordinary client keeps its row, which is the contrast that makes --ephemeral a
-// choice rather than a default.
+// An ordinary client keeps its row.
 func TestOrdinaryClientKeepsItsIdentity(t *testing.T) {
 	t.Parallel()
 	const token = "test-token"
@@ -121,19 +109,14 @@ func TestOrdinaryClientKeepsItsIdentity(t *testing.T) {
 		"the client to register")
 	stop()
 
-	// Give it as long as the ephemeral case gets to remove itself, then confirm it did
-	// not: an absence proven only by checking immediately would prove nothing.
+	// Give it as long as the ephemeral case gets to remove itself.
 	time.Sleep(500 * time.Millisecond)
 	if n := clientCount(t, ctx, towerURL, token); n != 1 {
 		t.Fatalf("an ordinary client's row did not survive its run: the tower holds %d", n)
 	}
 }
 
-// Deleting a SERVER stops it, rather than leaving it serving an identity the tower no
-// longer knows.
-//
-// A server that carried on would hold a tunnel listener and its exporters open for a row
-// that is gone, accepting connections nothing can be brokered to.
+// Deleting a server stops it.
 func TestDeletingAServerStopsIt(t *testing.T) {
 	t.Parallel()
 	const token = "test-token"
@@ -162,15 +145,15 @@ func TestDeletingAServerStopsIt(t *testing.T) {
 
 	select {
 	case <-done:
-		// Stopped, which is the point.
+		// The server stopped.
 	case <-time.After(10 * time.Second):
 		t.Fatal("the server kept running after the tower deleted it, so it is serving an " +
 			"identity the tower no longer knows")
 	}
 }
 
-// A short-lived SDK connection (what `mole list` and `mole connect` use) is ephemeral:
-// it outlives several leases by renewing them, and leaves no row once closed.
+// A short-lived SDK connection (what `mole list` and `mole connect` use) is ephemeral: it
+// outlives several leases by renewing them, and leaves no row once closed.
 func TestEphemeralSDKClientRenewsAndRemovesItself(t *testing.T) {
 	t.Parallel()
 	const token = "test-token"

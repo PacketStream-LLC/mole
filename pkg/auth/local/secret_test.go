@@ -1,11 +1,7 @@
 package local
 
-// Credential entropy.
-//
-// These pin the size of anything an attacker could guess their way into. A bearer
-// token is the only thing between a caller and an account, so its entropy is a
-// security property and not a formatting detail -- it was once sized by what a row
-// IDENTIFIER needs, which is the mistake these tests exist to prevent recurring.
+// These pin the entropy of anything an attacker could guess: a bearer token is the
+// only thing between a caller and an account.
 
 import (
 	"encoding/base64"
@@ -13,13 +9,11 @@ import (
 	"testing"
 )
 
-// minCredentialBits is the floor for anything used as a credential. 256 bits puts
-// brute force beyond reach no matter how fast the endpoint answers or how long the
-// credential lives, which matters most for an agent token: it does not expire.
+// minCredentialBits is the floor for a credential. An agent token does not expire,
+// so brute force must stay out of reach for good.
 const minCredentialBits = 256
 
-// entropyBits reports how many bits of randomness a prefixed value carries, from the
-// base64url body after the prefix.
+// entropyBits reports the bits of randomness in the base64url body after the prefix.
 func entropyBits(t *testing.T, value string) int {
 	t.Helper()
 	_, body, found := strings.Cut(value, "_")
@@ -51,8 +45,7 @@ func TestSessionTokenHasCredentialEntropy(t *testing.T) {
 	}
 }
 
-// An agent token is worse than a session if it is weak: it never expires, and a server
-// authenticates with it unattended.
+// A weak agent token is worse than a weak session: it never expires.
 func TestAgentTokenHasCredentialEntropy(t *testing.T) {
 	db := testDB(t)
 	value, _, err := CreateToken(db, "owner-a", "", "server-1", false)
@@ -67,8 +60,8 @@ func TestAgentTokenHasCredentialEntropy(t *testing.T) {
 	}
 }
 
-// A credential must fit the column that stores it, or it is truncated into something
-// that either fails to authenticate or -- far worse -- collides with another.
+// A credential must fit the column that stores it, or truncation makes it fail or
+// collide with another.
 func TestCredentialsFitTheirStorage(t *testing.T) {
 	db := testDB(t)
 	if _, err := CreateUser(db, "bob", "hunter2-longer", false); err != nil {
@@ -86,14 +79,13 @@ func TestCredentialsFitTheirStorage(t *testing.T) {
 		t.Errorf("token hash is %d chars, but TokenHash is size:64", got)
 	}
 
-	// And it still authenticates after the round trip through storage.
 	if _, ok := lookupSession(db, token); !ok {
 		t.Error("a freshly issued session token did not authenticate")
 	}
 }
 
-// Row identifiers are not credentials and are deliberately shorter. Guessing one
-// grants nothing; they only need to avoid collision.
+// Row identifiers are not credentials and are shorter: they only need to avoid
+// collision.
 func TestIdentifiersAreDistinctFromCredentials(t *testing.T) {
 	id := newID("usr")
 	secret := newSecret("mst")

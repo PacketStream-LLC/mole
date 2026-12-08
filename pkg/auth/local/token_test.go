@@ -10,7 +10,6 @@ import (
 	"github.com/gofiber/fiber/v3"
 )
 
-// resolvePrincipal runs the resolver against a request bearing token.
 func resolvePrincipal(t *testing.T, r auth.Resolver, token string) (auth.Principal, error) {
 	t.Helper()
 	app := fiber.New()
@@ -32,8 +31,8 @@ func resolvePrincipal(t *testing.T, r auth.Resolver, token string) (auth.Princip
 	return p, resErr
 }
 
-// TestSeedTokenIsAdminCredential pins the bootstrap token's meaning: it is an ADMIN
-// credential, so a fresh deployment can mint the others.
+// The bootstrap token is an admin credential, so a fresh deployment can mint the
+// others.
 func TestSeedTokenIsAdminCredential(t *testing.T) {
 	db := testDB(t)
 	if err := SeedToken(db, "boot", "default", "bootstrap", true); err != nil {
@@ -55,7 +54,7 @@ func TestSeedTokenIsAdminCredential(t *testing.T) {
 	}
 }
 
-// SeedToken is idempotent: reseeding the same value must not create a second row.
+// Reseeding the same value must not create a second row.
 func TestSeedTokenIsIdempotent(t *testing.T) {
 	db := testDB(t)
 	if err := SeedToken(db, "boot", "default", "bootstrap", true); err != nil {
@@ -71,9 +70,7 @@ func TestSeedTokenIsIdempotent(t *testing.T) {
 	}
 }
 
-// Seeding must not resurrect a privilege that was deliberately taken away. An
-// operator who revokes admin on the seeded token would otherwise find it restored by
-// the next restart, since the value stays in the deployment's configuration.
+// Seeding must not restore a privilege an operator revoked on the seeded token.
 func TestSeedTokenLeavesAnExistingRowAlone(t *testing.T) {
 	db := testDB(t)
 	if err := SeedToken(db, "boot", "default", "bootstrap", true); err != nil {
@@ -94,12 +91,7 @@ func TestSeedTokenLeavesAnExistingRowAlone(t *testing.T) {
 	}
 }
 
-// HasAdmin counts admin ACCOUNTS, not tokens.
-//
-// The seed token is itself an admin token, so counting tokens would let it satisfy
-// its own retirement condition: the tower gates seeding on HasAdmin, and a token-
-// counting implementation would report "an admin already exists" on the very first
-// start and never seed at all.
+// HasAdmin counts admin accounts, not tokens.
 func TestHasAdminCountsAccountsNotTokens(t *testing.T) {
 	db := testDB(t)
 
@@ -145,8 +137,7 @@ func TestHasAdminCountsAccountsNotTokens(t *testing.T) {
 	}
 }
 
-// TestCreateTokenNonAdminIsNotAdmin verifies a minted per-agent token is scoped to
-// its owner and carries no admin power unless asked for.
+// A minted token is scoped to its owner and is not admin unless asked for.
 func TestCreateTokenNonAdminIsNotAdmin(t *testing.T) {
 	db := testDB(t)
 	value, tok, err := CreateToken(db, "owner-a", "", "server-1", false)
@@ -248,8 +239,7 @@ func TestRevokeTokenStopsAuthentication(t *testing.T) {
 	}
 }
 
-// A password session resolves to the user, which is what makes a client's login its
-// credential: the owner is the signed-in user's own id.
+// A password session resolves to the user: the owner is the signed-in user's own id.
 func TestSessionResolvesToUserOwner(t *testing.T) {
 	db := testDB(t)
 	u, err := CreateUser(db, "alice", "hunter2-longer", false)

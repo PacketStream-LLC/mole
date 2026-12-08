@@ -57,8 +57,8 @@ func (s *rpcTicketStore) issue(role, agentID string, identity rpcIdentity) (stri
 	return secret, nil
 }
 
-// consume removes a ticket before validating its binding. A guessed or mistakenly
-// presented ticket can never be replayed against a different endpoint afterwards.
+// consume removes a ticket before validating its binding, so one presented to the
+// wrong endpoint cannot be replayed.
 func (s *rpcTicketStore) consume(secret, role, agentID string) (rpcIdentity, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()

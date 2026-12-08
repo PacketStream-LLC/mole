@@ -1,11 +1,6 @@
 package config
 
-// Where configuration is looked for.
-//
-// The same binary runs as a person's tool and as a daemon, so a role's config file is
-// searched for in the user directory and then the system one. These pin the order and
-// the override, because getting it wrong means silently reading the wrong file -- which
-// looks like a setting having no effect.
+// These pin the config search order and its override.
 
 import (
 	"os"
@@ -14,8 +9,7 @@ import (
 	"testing"
 )
 
-// Nearest first: working directory, then the user's, then the system's. The order is
-// the whole behaviour, so it is pinned rather than assumed.
+// Nearest first: working directory, then the user's, then the system's.
 func TestConfigPathsSearchNearestFirst(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("XDG_CONFIG_HOME", home)
@@ -75,8 +69,7 @@ func TestSystemPathIsAlwaysACandidate(t *testing.T) {
 	}
 }
 
-// MOLE_CONFIG_DIR REPLACES the search. A deployment that says where its configuration
-// lives should not have another location quietly consulted when the file is absent.
+// MOLE_CONFIG_DIR replaces the search instead of extending it.
 func TestConfigDirEnvReplacesTheSearch(t *testing.T) {
 	t.Chdir(t.TempDir())
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
@@ -133,8 +126,7 @@ func TestLoadRoleFallsThroughToALaterCandidate(t *testing.T) {
 	}
 }
 
-// An explicit --config must not fall back. Naming a file that is not there is a
-// mistake to report, not something to silently paper over with another file.
+// An explicit --config must not fall back to another file.
 func TestExplicitPathDoesNotFallBack(t *testing.T) {
 	dir := t.TempDir()
 	fallback := filepath.Join(dir, "fallback.json")
@@ -152,8 +144,7 @@ func TestExplicitPathDoesNotFallBack(t *testing.T) {
 	}
 }
 
-// The help text must name where the file is actually looked for, or an operator debugging
-// a config that "does not apply" is reading a lie.
+// The help text names where the file is looked for.
 func TestConfigPathHelpNamesTheSearchPath(t *testing.T) {
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 	t.Setenv(ConfigDirEnv, "")

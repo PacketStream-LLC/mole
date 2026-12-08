@@ -16,12 +16,8 @@ import (
 	"github.com/PacketStream-LLC/mole/pkg/auth"
 )
 
-// StatusError is a non-2xx response from the tower.
-//
-// It carries the status code because some of them are ACTIONABLE rather than merely
-// failures: a 404 on registration means the id a client presented is not one the tower
-// will honour, and the recovery is to ask for a new one. Matching on message text would
-// couple that decision to wording nobody thinks of as an interface.
+// StatusError is a non-2xx response from the tower. It carries the status code because
+// callers act on some of them: a 404 on registration means asking for a new id.
 type StatusError struct {
 	Method string
 	Path   string

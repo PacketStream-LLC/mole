@@ -43,17 +43,14 @@ func TestPublicStatusEndpoints(t *testing.T) {
 	}
 }
 
-// TestUIDoesNotShadowAPI is the guarantee that matters regardless of build line:
-// mounting the UI at the root must never change how the API answers. It runs both
-// with and without the embedded UI, since the mount is what could break it.
+// TestUIDoesNotShadowAPI checks that mounting the UI at the root does not change how the
+// API answers. It runs with and without the embedded UI.
 func TestUIDoesNotShadowAPI(t *testing.T) {
 	t.Parallel()
 	const token = "test-token"
 	towerURL := startTower(t, config.TowerConfig{BootstrapToken: token})
 
-	// An unauthenticated API call must still return the API's JSON error rather
-	// than the SPA shell. Serving HTML here would turn a clear 401 into a JSON
-	// parse error in every client.
+	// An unauthenticated API call must return the API's JSON error, not the SPA shell.
 	status, body, _ := get(t, towerURL+"/v1/tunnels")
 	if status != http.StatusUnauthorized {
 		t.Fatalf("GET /v1/tunnels: status = %d, want 401", status)
@@ -62,8 +59,8 @@ func TestUIDoesNotShadowAPI(t *testing.T) {
 		t.Fatalf("GET /v1/tunnels returned HTML instead of a JSON error: %s", body)
 	}
 
-	// An unknown path under the reserved API prefix must 404, not fall back to
-	// the SPA shell.
+	// An unknown path under the reserved API prefix must 404, not fall back to the SPA
+	// shell.
 	status, body, _ = get(t, towerURL+"/v1/does-not-exist")
 	if status != http.StatusNotFound {
 		t.Fatalf("GET /v1/does-not-exist: status = %d, want 404", status)
@@ -72,16 +69,15 @@ func TestUIDoesNotShadowAPI(t *testing.T) {
 		t.Fatalf("unknown API path fell through to the UI shell: %s", body)
 	}
 
-	// The OpenAPI document is what the UI generates its types from, so it must
-	// survive the UI mount.
+	// The UI generates its types from the OpenAPI document.
 	if status, _, _ := get(t, towerURL+"/openapi.json"); status != http.StatusOK {
 		t.Fatalf("GET /openapi.json: status = %d, want 200", status)
 	}
 }
 
-// TestUIServing covers the embedded-UI build: the shell is served under /ui and
-// unknown UI paths fall back to it so client-side routes survive a full page load.
-// It skips on the default build, which embeds no UI.
+// TestUIServing covers the embedded-UI build: the shell is served under /ui and unknown
+// UI paths fall back to it so client-side routes survive a full page load. It skips on
+// the default build, which embeds no UI.
 func TestUIServing(t *testing.T) {
 	t.Parallel()
 	if !webui.Enabled() {
@@ -100,11 +96,9 @@ func TestUIServing(t *testing.T) {
 		t.Fatalf("GET /ui/ content-type = %q, want text/html", ct)
 	}
 
-	// The root and /index.html serve the same shell as the fallback, so they need
-	// the same revalidation. A long max-age here is the worst case: the shell
-	// names content-hashed bundles, so a browser holding a stale copy after an
-	// upgrade fetches assets that are gone and renders a blank console, and it is
-	// the entry point every operator loads.
+	// The root and /index.html serve the shell too and need the same revalidation: it
+	// names content-hashed bundles, so a stale copy after an upgrade renders a blank
+	// console.
 	for _, path := range []string{"/ui/", "/ui/index.html"} {
 		_, _, h := get(t, towerURL+path)
 		if cc := h.Get("Cache-Control"); !strings.Contains(cc, "no-cache") {
@@ -112,16 +106,15 @@ func TestUIServing(t *testing.T) {
 		}
 	}
 
-	// Hashed assets are immutable, so they must still cache hard; the fix above
-	// must not have flattened caching for everything.
+	// Hashed assets are immutable, so they must still cache hard.
 	assetPath := findAssetPath(t, body)
 	_, _, assetHdr := get(t, towerURL+uiPath(assetPath))
 	if cc := assetHdr.Get("Cache-Control"); !strings.Contains(cc, "max-age=") {
 		t.Fatalf("GET %s cache-control = %q, want a max-age", assetPath, cc)
 	}
 
-	// A client-side route must resolve to the shell on a fresh load, otherwise
-	// deep links and reloads 404.
+	// A client-side route must resolve to the shell on a fresh load, otherwise deep links
+	// and reloads 404.
 	status, body, hdr = get(t, towerURL+"/ui/servers")
 	if status != http.StatusOK {
 		t.Fatalf("GET /ui/servers: status = %d, want 200 (SPA fallback)", status)
@@ -129,15 +122,12 @@ func TestUIServing(t *testing.T) {
 	if !strings.Contains(strings.ToLower(body), "<html") {
 		t.Fatalf("GET /ui/servers did not return the SPA shell: %s", body)
 	}
-	// The shell references content-hashed bundles, so caching it would serve
-	// assets that no longer exist after a redeploy.
+	// The shell references content-hashed bundles, so it must not be cached.
 	if cc := hdr.Get("Cache-Control"); !strings.Contains(cc, "no-cache") {
 		t.Fatalf("SPA shell cache-control = %q, want no-cache", cc)
 	}
 
-	// A missing asset must 404 rather than fall back to the shell. Serving HTML
-	// for a missing script turns a broken deploy into a confusing parse error in
-	// the browser instead of an obvious failed request.
+	// A missing asset must 404, not fall back to the shell.
 	status, body, _ = get(t, towerURL+"/assets/does-not-exist.js")
 	if status != http.StatusNotFound {
 		t.Fatalf("GET a missing asset: status = %d, want 404", status)
@@ -147,8 +137,7 @@ func TestUIServing(t *testing.T) {
 	}
 }
 
-// findAssetPath pulls a hashed asset URL out of the shell so the caching
-// assertions run against a real emitted filename rather than a guessed one.
+// findAssetPath pulls a hashed asset URL out of the shell.
 func findAssetPath(t *testing.T, shell string) string {
 	t.Helper()
 	const prefix = "/assets/"
@@ -168,8 +157,7 @@ func uiPath(path string) string {
 	return "/ui" + path
 }
 
-// TestUIDisabledWithoutTag asserts the default build stays API-only, so the tag
-// genuinely gates the UI instead of it leaking into every binary.
+// TestUIDisabledWithoutTag checks that the default build stays API-only.
 func TestUIDisabledWithoutTag(t *testing.T) {
 	t.Parallel()
 	if webui.Enabled() {

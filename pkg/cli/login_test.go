@@ -16,16 +16,14 @@ import (
 	"github.com/PacketStream-LLC/mole/pkg/config"
 )
 
-// isolateCredentials points the credential store at a temp dir so tests never touch
-// the developer's real ~/.config.
+// isolateCredentials keeps tests off the developer's real ~/.config.
 func isolateCredentials(t *testing.T) {
 	t.Helper()
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 }
 
-// TestPickMethodPrefersPassword pins the flow choice: password when offered (it needs
-// no browser), oauth2 otherwise, and an error when the tower only takes pre-issued
-// tokens, since there is nothing interactive to run.
+// Password when offered (it needs no browser), oauth2 otherwise, and an error when the
+// tower only takes pre-issued tokens.
 func TestPickMethodPrefersPassword(t *testing.T) {
 	cases := []struct {
 		name    string
@@ -111,8 +109,7 @@ func TestSessionStoreRoundTrip(t *testing.T) {
 	}
 }
 
-// TestResolveClientAuthUsesStoredSession verifies the stored login is picked up
-// automatically, and only for the tower it was issued by.
+// The stored login is used only for the tower it was issued by.
 func TestResolveClientAuthUsesStoredSession(t *testing.T) {
 	isolateCredentials(t)
 	store, err := newSessionStore()
@@ -132,7 +129,7 @@ func TestResolveClientAuthUsesStoredSession(t *testing.T) {
 		t.Fatalf("authorization = %q, want the stored session for an equivalent URL", got)
 	}
 
-	// A session for another tower must not be sent somewhere it does not belong.
+	// A session for another tower must not be sent there.
 	if got := authorizedHeader(t, config.ClientConfig{TowerURL: "http://tower-b"}, "Authorization"); got != "" {
 		t.Fatalf("authorization = %q, want none for a different tower", got)
 	}
@@ -155,8 +152,7 @@ func TestResolveClientAuthExplicitTokenWins(t *testing.T) {
 	}
 }
 
-// TestLoginPasswordStoresSession drives the password flow against a stub tower and
-// checks the credential lands where subsequent commands read it.
+// The password flow stores the credential where later commands read it.
 func TestLoginPasswordStoresSession(t *testing.T) {
 	isolateCredentials(t)
 	t.Setenv("MOLE_PASSWORD", "alice-password")
@@ -201,7 +197,6 @@ func TestLoginPasswordStoresSession(t *testing.T) {
 		t.Fatalf("stored %+v", *creds)
 	}
 
-	// The stored session is then what a client command uses against that tower.
 	if got := authorizedHeader(t, config.ClientConfig{TowerURL: srv.URL}, "Authorization"); got != "Bearer mst_issued" {
 		t.Fatalf("authorization = %q, want the issued session", got)
 	}
@@ -230,8 +225,8 @@ func TestLoginPasswordFailureStoresNothing(t *testing.T) {
 	}
 }
 
-// The default build must expose login/logout/whoami: without them a client has no
-// way to authenticate at all, which was the bug this replaces.
+// The default build must expose login/logout/whoami: without them a client cannot
+// authenticate.
 func TestClientRootHasAuthCommands(t *testing.T) {
 	root := newClientCmd()
 	addAuthCommands(root)
@@ -282,8 +277,8 @@ func TestSessionStorePathHonoursXDG(t *testing.T) {
 	}
 }
 
-// TestLoginInputFlagStandsInForInput covers a vendor build's input flag: registered,
-// it appears on `mole login`, and its value reaches the tower as the input it names.
+// A vendor build's input flag appears on `mole login`, and its value reaches the tower
+// as the input it names.
 func TestLoginInputFlagStandsInForInput(t *testing.T) {
 	saved := loginInputFlags
 	t.Cleanup(func() { loginInputFlags = saved })

@@ -10,25 +10,17 @@ import (
 	"github.com/PacketStream-LLC/mole/internal/transport"
 )
 
-// Signaler carries a transport's connection-setup messages over the agent's tower
-// RPC socket.
-//
-// This is the concrete half of transport.Signaler. It lives here because the tower
-// protocol lives here: the transport package stays free of any knowledge of how
-// signaling is delivered, which is what lets a transport's handshake be tested with an
-// in-memory signaler instead of a running tower.
+// Signaler carries a transport's connection-setup messages over the agent's tower RPC
+// socket. It implements transport.Signaler.
 type Signaler struct {
 	id string
 
 	mu sync.Mutex
-	// rpc is attached after construction. A WebRTC listener must exist before the RPC
-	// hello (its endpoint is advertised there), but signaling can only travel once the
-	// socket is up -- so the two are separated rather than ordered impossibly.
+	// rpc is attached after construction: a WebRTC listener must exist before the RPC
+	// hello, which advertises its endpoint.
 	rpc *RPC
-	// subs routes inbound messages by sender and session id. The zero key is the
-	// listener's subscription, which receives anything not matching an in-flight
-	// handshake -- an inbound offer arrives before the receiving side has a session
-	// for it.
+	// subs routes inbound messages by sender and session id. The zero key is the listener's
+	// subscription, which receives anything not matching an in-flight handshake.
 	subs map[signalKey]chan transport.SignalMessage
 }
 
@@ -76,11 +68,8 @@ func (s *Signaler) Send(ctx context.Context, to, sessionID string, data []byte) 
 }
 
 // Recv subscribes to inbound messages from a peer for a session, returning a release
-// function.
-//
-// Buffering matters: a peer can send several ICE candidates in quick succession while
-// the handshake goroutine is busy applying an SDP, and dropping them would silently
-// reduce connectivity to whatever candidates happened to arrive at the right moment.
+// function. The channel is buffered because a peer can send several ICE candidates
+// while the handshake goroutine is busy applying an SDP.
 func (s *Signaler) Recv(peer, sessionID string) (<-chan transport.SignalMessage, func(), error) {
 	key := signalKey{peer: peer, session: sessionID}
 	ch := make(chan transport.SignalMessage, 64)
@@ -99,17 +88,14 @@ func (s *Signaler) Recv(peer, sessionID string) (<-chan transport.SignalMessage,
 			delete(s.subs, key)
 		}
 		s.mu.Unlock()
-		// Deliberately not closed: unsubscribing races with an in-flight Dispatch, and
-		// closing a channel out from under a sender is a data race. Readers select on
-		// their own lifetime rather than relying on a close, so nothing waits on it.
+		// Not closed: unsubscribing races with an in-flight Dispatch, and readers select on
+		// their own lifetime.
 	}, nil
 }
 
-// Dispatch routes an inbound signal envelope to the waiting subscription.
-//
-// It is called from the RPC read loop, so it must never block: a full subscriber
-// buffer drops the message rather than stalling every other message on the socket.
-// ICE tolerates a lost candidate; a wedged read loop would break everything.
+// Dispatch routes an inbound signal envelope to the waiting subscription. It runs on
+// the RPC read loop and must not block, so a full subscriber buffer drops the message.
+// ICE tolerates a lost candidate.
 func (s *Signaler) Dispatch(env protocol.Envelope) {
 	var sig protocol.SignalPayload
 	if err := json.Unmarshal(env.Payload, &sig); err != nil {
@@ -123,8 +109,8 @@ func (s *Signaler) Dispatch(env protocol.Envelope) {
 	s.mu.Lock()
 	ch, ok := s.subs[signalKey{peer: sig.From, session: sig.SessionID}]
 	if !ok {
-		// No handshake is waiting on this session yet, so this is a new inbound
-		// connection: hand it to the listener's subscription.
+		// No handshake is waiting on this session, so it is a new inbound connection for the
+		// listener's subscription.
 		ch, ok = s.subs[signalKey{}]
 	}
 	s.mu.Unlock()

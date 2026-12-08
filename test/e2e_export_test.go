@@ -8,8 +8,8 @@ import (
 	"time"
 )
 
-// TestExportSurfaces exercises molesdk Export to BOTH a TCP listener and a UDS
-// listener, dialing through each and round-tripping bytes.
+// TestExportSurfaces round-trips bytes through molesdk Export on both a TCP and a UDS
+// listener.
 func TestExportSurfaces(t *testing.T) {
 	t.Parallel()
 	ctx, cancel := context.WithCancel(context.Background())
