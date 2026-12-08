@@ -8,15 +8,15 @@ system that creates tunnels.
 
 ## Components
 
-**Tower** — the control plane.
+**Tower:** the control plane.
 
-**Server** — the deployed, listening role. Carries tunnel traffic for Tunnels in
+**Server:** the deployed, listening role. Carries tunnel traffic for Tunnels in
 `relayed` mode, exports Tunnels as Unix sockets, and meshes with other Servers.
 
-**Client** — the edge agent. Exports local ports as Tunnels, discovers
+**Client:** the edge agent. Exports local ports as Tunnels, discovers
 registered Tunnels, and accesses them locally. A Client is long-lived.
 
-**Ephemeral Client** — the short-lived form, for zero-trust and browser access.
+**Ephemeral Client:** the short-lived form, for zero-trust and browser access.
 It accesses exported Tunnels only.
 
 ## Authentication
@@ -33,9 +33,9 @@ Vault-style pattern:
 
 Authentication is pluggable.
 
-- **Vanilla** — the Tower owns its own accounts and tokens.
-- **OIDC/OAuth2** — optional provider integrating an external SSO.
-- **Distribution providers** — a vendor's own provider, bringing its own
+- **Vanilla:** the Tower owns its own accounts and tokens.
+- **OIDC/OAuth2:** optional provider integrating an external SSO.
+- **Distribution providers:** a vendor's own provider, bringing its own
   ownership model in place of vanilla ownership. It lives in the vendor's module,
   which imports mole and registers the provider; see `pkg/auth/providers`.
 
@@ -43,7 +43,7 @@ Authentication is pluggable.
 
 A user has:
 
-- a configurable `isAdmin` flag — administrator of the entire mole Tower and its
+- a configurable `isAdmin` flag: administrator of the entire mole Tower and its
   infrastructure
 - ownership of Tunnels
 
@@ -66,8 +66,8 @@ A Server:
 
 A Tunnel has a mode:
 
-- **`relayed`** — traffic travels through a Server.
-- **`direct`** — the peers connect directly and the Tunnel is exported over P2P.
+- **`relayed`:** traffic travels through a Server.
+- **`direct`:** the peers connect directly and the Tunnel is exported over P2P.
 
 ## Clients
 

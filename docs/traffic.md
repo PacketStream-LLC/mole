@@ -1,39 +1,10 @@
-# Mole — Relayed Traffic Statistics
+# Relay traffic
 
-> Servers count the bytes they relay and report them to the tower, which attributes
-> them to tunnels, consumers and owners. Peer-to-peer sessions never cross a server
-> and are not counted.
+Servers count the bytes they relay and report them to the tower, which attributes
+them to tunnels, consumers and owners. Peer-to-peer sessions never cross a server
+and are not counted.
 
-## 1. How it works
-
-```
-consumer ─▶ server ─▶ [peer server] ─▶ exporter
-              │ per-stream atomic counters, written by bridge()
-              │ every 15s: deltas since the last report
-              ▼
-     traffic_report (RPC) ──▶ tower ── attributes from its session ledger
-                                  │
-                   ┌──────────────┴──────────────┐
-             backend=gorm                  backend=kafka
-       traffic_minutes table          topic → ClickHouse
-                   └──────────────┬──────────────┘
-                     GET /v1/traffic · mole traffic
-```
-
-- **Server** (`internal/server/traffic.go`): `bridge()` counts each direction as it
-  is written. A collector sends per-session deltas on an interval. A stream that
-  ends is still reported once with its final bytes. A report the tower has not
-  acknowledged is kept and resent in order. A draining server sends one last report
-  before it exits.
-- **Tower** (`pkg/tower/relaytraffic.go`): records every session it brokers onto the
-  relayed path. It attributes reports from that record rather than from the server,
-  and drops a record from a server it did not route the session through. A resent
-  report is counted once. A session the tower has forgotten, e.g. across a tower
-  restart, is still kept and attributed by its tunnel, with no consumer.
-- **Backends** (`pkg/tower/traffic`): a `Sink` takes events and a `Querier` reads
-  them back. The API does not care which backend is configured.
-
-### What a record holds
+## What is recorded
 
 Per session, per window:
 
@@ -48,17 +19,17 @@ Per session, per window:
 | `streams_denied`, `deny_reason` | streams the server refused, and why |
 
 The addresses are what the server the consumer dialed saw on the connection, never
-the consumer's own claim -- except for a front proxy signed in with an administrative
-credential, dialing tunnels in-process, which names the user it
-accepted with `molesdk.Client.DialFrom`. They are recorded on the consumer's segment
+the consumer's own claim. The one exception is a front proxy signed in with an admin
+credential and dialing tunnels in-process, which names the user it accepted
+(`molesdk.Client.DialFrom`). They are recorded on the consumer's segment
 only (see below), so a meshed session never exposes the hop between servers. The same
 addresses go on to the exporter, which sends them to the tunnel's target in a PROXY
 protocol header when the tunnel asks for one (`proxy_protocol`: `v1` or `v2`).
 
 ### Segments
 
-A session is measured where it meets a client. The server-to-server hop of a meshed
-session is the mesh's own plumbing, not a segment of its own.
+A session is measured where it meets a client. The hop between two servers of a meshed
+session is not counted on its own.
 
 | `leg` | Reported by |
 |---|---|
@@ -72,7 +43,7 @@ was meshed. `leg=all` shows what each server actually carried.
 
 `bytes_up` is consumer → exporter; `bytes_down` is exporter → consumer.
 
-## 2. Standalone: GORM (default)
+## The tower's own database (default)
 
 Nothing to configure. Per-minute rows go to the tower's own database (SQLite,
 PostgreSQL or MySQL) in `traffic_minutes`, and rows older than the retention are
@@ -86,22 +57,21 @@ pruned hourly.
 A busy relay writes a row per active session per minute, so a deployment at scale
 should move to Kafka.
 
-## 3. At scale: Kafka → ClickHouse
+## Kafka and ClickHouse
 
 The tower produces to Kafka, ClickHouse consumes the topic through its Kafka table
 engine, and the schema is applied with `tower clickhouse-provision`.
 
-### 3.1 Topic
+### Topic
 
-Nothing to do. The tower's first write creates `mole-relay-traffic` (or
-`traffic.kafka.topic`). This needs
-`auto.create.topics.enable` on the brokers.
+The tower's first write creates `mole-relay-traffic` (or `traffic.kafka.topic`). This
+needs `auto.create.topics.enable` on the brokers.
 
 - Messages are flat JSON, one event each, keyed by `session_id`.
 - With ACLs, the tower needs Write and Create on the topic. ClickHouse needs Read on
   the topic and on its consumer group `clickhouse-<topic>-v1`.
 
-### 3.2 ClickHouse users
+### ClickHouse users
 
 As an admin, create the owner of the schema (`mole`) and the read-only user the
 tower queries as (`mole_tower`):
@@ -125,14 +95,14 @@ GRANT ON CLUSTER cluster_1S_2R SELECT ON mole.* TO mole_tower;
   Distributed table also reads the `_local` tables behind it.
 - The user running these needs GRANT OPTION on what it grants. Run them as an admin.
 
-### 3.3 Provision
+### Provision
 
 ```bash
 mole-server tower clickhouse-provision --dry-run   # print the DDL
 mole-server tower clickhouse-provision             # apply it
 ```
 
-It reads `traffic.kafka` and `traffic.clickhouse` (section 3.4), applies over HTTP to
+It reads `traffic.kafka` and `traffic.clickhouse` (see "Configure the tower" below), applies over HTTP to
 the first of `traffic.clickhouse.hosts` as `traffic.clickhouse.user`, and prints each
 statement as it goes. Run it with the `mole` user's credentials. Every statement is
 `IF NOT EXISTS`, so it is safe to rerun.
@@ -164,7 +134,7 @@ reachable from ClickHouse. Each node consumes its share of the topic into its ow
 `_local` tables, and the views fire on those local inserts only, so nothing is
 counted twice.
 
-### 3.4 Configure the tower
+### Configure the tower
 
 ```json
 {
@@ -199,7 +169,7 @@ counted twice.
 - Without `clickhouse.hosts`, traffic is still streamed but `/v1/traffic` answers 501.
 - The tower starts even if ClickHouse is down. It only connects when a query arrives.
 
-### 3.5 Verify
+### Verify
 
 ```bash
 kafka-console-consumer.sh --topic mole-relay-traffic --bootstrap-server kafka:9092
@@ -216,7 +186,7 @@ mole traffic --by tunnel
 If nothing lands in ClickHouse, check its server log and `system.kafka_consumers`.
 Up to 100 unparseable messages are skipped (`kafka_skip_broken_messages`).
 
-## 4. Server setting
+## Server setting
 
 | Setting | Env | Default |
 |---|---|---|
@@ -242,7 +212,7 @@ network as well as the gateway's.
 The tower takes the same settings (`proxy_protocol`, `trusted_proxies`,
 `proxy_header`), for its request log.
 
-## 5. Back-pressure and loss
+## When the backend falls behind
 
 - **Tower buffer**: the tower buffers up to 200,000 events for its backend. A batch
   the backend refuses is retried before anything newer.
@@ -251,7 +221,7 @@ The tower takes the same settings (`proxy_protocol`, `trusted_proxies`,
   at the default interval. Past that it drops the oldest and logs a warning.
 - **Tower shutdown**: the tower makes one last attempt to write its buffer.
 
-## 6. Querying
+## Querying
 
 `GET /v1/traffic`
 

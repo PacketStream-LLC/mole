@@ -1,20 +1,18 @@
 # mole
 
-Self-hosted tunneling. A client exports a local service as a tunnel, and an authorized
-consumer elsewhere reaches it as if it were local — through a relay server you run, or
+Tunneling at your service. A client exports a local service as a tunnel, and an authorized
+consumer elsewhere reaches it as if it were local, through a relay server you run or
 peer to peer over WebRTC.
 
-- **Tower** — the control plane: accounts, the tunnel/client/server registry, session
-  brokering and signalling. REST + an RPC websocket every agent holds open.
-- **Server** — the data plane: carries `relayed` tunnels, exports them as Unix sockets,
-  and meshes with other servers.
-- **Client** — the edge agent: exports local ports as tunnels and consumes tunnels it
-  may reach.
-- **Web UI** — the management console, served by the tower.
+| Part | What it does |
+| --- | --- |
+| Tower | Control plane: accounts, the registry of tunnels, clients and servers, and setting up sessions. |
+| Server | Data plane: carries `relayed` tunnels, exports them as Unix sockets, and meshes with other servers. |
+| Client | Runs next to your service: exports local ports as tunnels and reaches tunnels it may use. |
+| Web UI | The management console, served by the tower. |
 
-See [PRODUCT.md](PRODUCT.md) for the model, [AUTHENTICATION.md](AUTHENTICATION.md) for
-how callers authenticate, [TRAFFIC.md](TRAFFIC.md) for relay traffic accounting and
-[CLUSTER.md](CLUSTER.md) for running several towers.
+More: [authentication](docs/authentication.md), [relay traffic](docs/traffic.md),
+[running several towers](docs/cluster.md).
 
 ## Run it
 
@@ -26,33 +24,22 @@ export MOLE_SEED_TOKEN=$(openssl rand -hex 32)
 docker compose -f docker-compose.public.yaml up -d
 ```
 
-Read the header of [docker-compose.public.yaml](docker-compose.public.yaml) for the
-settings it takes. [deploy/dev](deploy/dev/README.md) runs a local environment with
-both bundled auth providers side by side.
+The header of [docker-compose.public.yaml](docker-compose.public.yaml) lists the
+settings it takes.
 
 ## Install
 
 - **Client:** download `mole-<os>-<arch>` from the
   [releases](https://github.com/PacketStream-LLC/mole/releases) and check it against
   `SHA256SUMS`, or `go install github.com/PacketStream-LLC/mole/cmd/mole@latest`.
-- **Tower and server:** `ghcr.io/packetstream-llc/mole-server`, tagged with the release
-  version (`0.1.0`, `0.1`), `latest`, `main` and the commit sha.
+- **Tower and server:** the `ghcr.io/packetstream-llc/mole-server` image, tagged with the
+  release version (`0.1.0`, `0.1`) and `latest`.
 
-## Releasing
-
-Push a `v*` tag. `release.yml` attaches the client binaries to a GitHub Release, and
-`publish.yml` pushes the matching image:
-
-```sh
-git tag -a v0.1.0 -m v0.1.0 && git push origin v0.1.0
-```
-
-## Build
+## Build from source
 
 ```sh
 go build ./cmd/mole ./cmd/mole-server          # client, and tower + server
 scripts/build-ui && go build -tags embedui ./cmd/mole-server   # with the web UI
-scripts/test                                    # every check CI runs
 ```
 
 SQLite needs CGO. The tower also runs on PostgreSQL and MySQL/MariaDB.
