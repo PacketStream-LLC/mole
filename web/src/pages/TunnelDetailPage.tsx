@@ -14,6 +14,7 @@ import {
 import { ConfirmButton } from "@/components/ConfirmButton";
 import { Page } from "@/components/Page";
 import { Status } from "@/components/Status";
+import { Traffic } from "@/components/Traffic";
 import { Alert, AlertDescription, AlertTitle } from "@/components/reui/alert";
 import { Badge } from "@/components/reui/badge";
 import { Button } from "@/components/ui/button";
@@ -154,6 +155,8 @@ export function TunnelDetailPage() {
           mode={config.data?.mode ?? tunnel.mode}
         />
       </section>
+
+      <Traffic tunnelId={tunnel.id} scope="this tunnel" />
 
       <section className="flex min-h-0 flex-1 flex-col gap-3" aria-labelledby="terminal-heading">
         <div className="flex flex-col gap-1">

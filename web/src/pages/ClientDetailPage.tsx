@@ -18,6 +18,7 @@ import { ConfirmButton } from "@/components/ConfirmButton";
 import { DataTable, EmptyState, type Column } from "@/components/DataTable";
 import { Page } from "@/components/Page";
 import { Status } from "@/components/Status";
+import { Traffic } from "@/components/Traffic";
 import { Alert, AlertDescription, AlertTitle } from "@/components/reui/alert";
 import { Badge } from "@/components/reui/badge";
 import { Button } from "@/components/ui/button";
@@ -65,6 +66,7 @@ export function ClientDetailPage() {
       ),
     [tunnels.data, clients.data, servers.data, joined, id],
   );
+  const tunnelIds = useMemo(() => mine.map((h) => h.tunnel.id), [mine]);
 
   if (clients.error) {
     return (
@@ -286,6 +288,10 @@ export function ClientDetailPage() {
           />
         )}
       </section>
+
+      {/* An ephemeral client exports nothing, so no traffic is counted under it. Until the
+          tunnel list is in, "its tunnels" is unknown and would read as no traffic. */}
+      {!client.ephemeral && tunnels.data && <Traffic tunnelIds={tunnelIds} scope="the tunnels it exports" />}
     </Page>
   );
 }

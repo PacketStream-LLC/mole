@@ -235,8 +235,8 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * Query relayed traffic the caller can see
-         * @description Sums the bytes servers relayed, over a time range, optionally bucketed by step and grouped by tunnel, consumer, server, owner, session or leg. A caller sees traffic of tunnels its owner exports and of sessions its owner consumed; an admin sees all. Peer-to-peer sessions never cross a server and are not counted.
+         * Query traffic the caller can see
+         * @description Sums the bytes that crossed tunnels, over a time range, optionally bucketed by step and grouped by tunnel, consumer, server, owner, session, leg or type. A caller sees traffic of tunnels its owner exports and of sessions its owner consumed; an admin sees all. Relayed traffic is counted by the servers that carried it. Peer-to-peer traffic crosses no server: it is what the exporting client reported, unverified, and a client may be set not to report it. Ask for type=relayed for anything that is billed.
          */
         get: operations["query-traffic"];
         put?: never;
@@ -768,6 +768,8 @@ export interface components {
             rows: components["schemas"]["TrafficRow"][] | null;
             step?: string;
             to: string;
+            /** @description What was counted: relayed, p2p or combined */
+            type: string;
         };
         TrafficRow: {
             /** @description Start of the time bucket, RFC 3339 */
@@ -802,6 +804,8 @@ export interface components {
             /** Format: int64 */
             streams_opened: number;
             tunnel_id?: string;
+            /** @description relayed: counted by a server. p2p: claimed by the exporting client, unverified */
+            type?: string;
         };
         TunnelAssignment: {
             id: string;
@@ -1442,8 +1446,10 @@ export interface operations {
                 to?: string;
                 /** @description Bucket width, e.g. 1m, 1h, 24h; whole minutes. Empty totals the range */
                 step?: string;
-                /** @description Comma-separated: tunnel, consumer, server, owner, session, leg, src_ip, dst_ip, protocol, deny_reason */
+                /** @description Comma-separated: tunnel, consumer, server, owner, session, leg, type, src_ip, dst_ip, protocol, deny_reason */
                 group_by?: string;
+                /** @description Which traffic to count. "relayed" is what servers carried and the only billed traffic; "p2p" is what exporting clients say they served peer to peer; "combined" is both */
+                type?: "relayed" | "p2p" | "combined";
                 tunnel_id?: string;
                 /** @description The consuming client or server */
                 consumer_id?: string;

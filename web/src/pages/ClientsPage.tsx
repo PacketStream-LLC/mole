@@ -171,8 +171,8 @@ export function ClientsPage() {
         empty={
           <EmptyState
             title="No clients registered"
-            body="A client registers with this tower the first time it connects."
-            hint={`mole login --tower ${towerURL(info.data?.external_url)}`}
+            body="A client registers with this tower the first time it connects. This installs one on macOS or Linux; Windows has /install.ps1."
+            hint={`curl -fsSL ${towerURL(info.data?.external_url)}/install.sh | sh`}
           />
         }
       />

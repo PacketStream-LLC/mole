@@ -5,6 +5,7 @@ import { displayName, resolveAll, summarize, type TunnelHealth } from "@/api/hea
 import { useClients, useServers, useTunnels } from "@/api/hooks";
 import { Page } from "@/components/Page";
 import { Status } from "@/components/Status";
+import { Traffic } from "@/components/Traffic";
 import { GlyphDown, GlyphIdle } from "@/components/icons";
 import { Alert, AlertDescription, AlertTitle } from "@/components/reui/alert";
 import { Badge } from "@/components/reui/badge";
@@ -57,6 +58,8 @@ export function OverviewPage() {
       <Verdict loading={loading} mesh={mesh} />
 
       {!mesh.empty && <MeshCards mesh={mesh} />}
+
+      {!mesh.empty && <Traffic scope="tunnels you can see" />}
 
       {/* A partial snapshot would list tunnels that are not blocked. */}
       {joined && blocked.length > 0 && (

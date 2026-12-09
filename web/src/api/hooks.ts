@@ -11,6 +11,7 @@ const keys = {
   users: ["users"] as const,
   tokens: ["tokens"] as const,
   authMethods: ["auth-methods"] as const,
+  traffic: (tunnelId: string, byTunnel: boolean) => ["traffic", tunnelId, byTunnel] as const,
 };
 
 /** useTowerInfo reports the deployment shape so the UI can adapt to it. */
@@ -56,6 +57,30 @@ export function useTunnels(query = "") {
     queryKey: keys.tunnels(query),
     queryFn: async () =>
       unwrap(await api.GET("/v1/tunnels", { params: { query: { q: query } } })),
+  });
+}
+
+/**
+ * useTraffic reads the last 24 hours by the hour, split by type, so one answer serves the
+ * relayed, peer-to-peer and combined views and the billed path is never summed with the
+ * other by the tower. byTunnel keeps the tunnel on each row, for a caller that filters.
+ */
+export function useTraffic({ tunnelId = "", byTunnel = false } = {}) {
+  return useQuery({
+    queryKey: keys.traffic(tunnelId, byTunnel),
+    queryFn: async () =>
+      unwrap(
+        await api.GET("/v1/traffic", {
+          params: {
+            query: {
+              step: "1h",
+              group_by: byTunnel ? "type,tunnel" : "type",
+              type: "combined",
+              ...(tunnelId && { tunnel_id: tunnelId }),
+            },
+          },
+        }),
+      ),
   });
 }
 

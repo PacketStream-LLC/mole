@@ -1062,11 +1062,16 @@
           },
           "to": {
             "type": "string"
+          },
+          "type": {
+            "description": "What was counted: relayed, p2p or combined",
+            "type": "string"
           }
         },
         "required": [
           "from",
           "to",
+          "type",
           "group_by",
           "rows"
         ],
@@ -1133,6 +1138,10 @@
             "type": "integer"
           },
           "tunnel_id": {
+            "type": "string"
+          },
+          "type": {
+            "description": "relayed: counted by a server. p2p: claimed by the exporting client, unverified",
             "type": "string"
           }
         },
@@ -2067,7 +2076,7 @@
     },
     "/v1/traffic": {
       "get": {
-        "description": "Sums the bytes servers relayed, over a time range, optionally bucketed by step and grouped by tunnel, consumer, server, owner, session or leg. A caller sees traffic of tunnels its owner exports and of sessions its owner consumed; an admin sees all. Peer-to-peer sessions never cross a server and are not counted.",
+        "description": "Sums the bytes that crossed tunnels, over a time range, optionally bucketed by step and grouped by tunnel, consumer, server, owner, session, leg or type. A caller sees traffic of tunnels its owner exports and of sessions its owner consumed; an admin sees all. Relayed traffic is counted by the servers that carried it. Peer-to-peer traffic crosses no server: it is what the exporting client reported, unverified, and a client may be set not to report it. Ask for type=relayed for anything that is billed.",
         "operationId": "query-traffic",
         "parameters": [
           {
@@ -2101,12 +2110,28 @@
             }
           },
           {
-            "description": "Comma-separated: tunnel, consumer, server, owner, session, leg, src_ip, dst_ip, protocol, deny_reason",
+            "description": "Comma-separated: tunnel, consumer, server, owner, session, leg, type, src_ip, dst_ip, protocol, deny_reason",
             "explode": false,
             "in": "query",
             "name": "group_by",
             "schema": {
-              "description": "Comma-separated: tunnel, consumer, server, owner, session, leg, src_ip, dst_ip, protocol, deny_reason",
+              "description": "Comma-separated: tunnel, consumer, server, owner, session, leg, type, src_ip, dst_ip, protocol, deny_reason",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Which traffic to count. \"relayed\" is what servers carried and the only billed traffic; \"p2p\" is what exporting clients say they served peer to peer; \"combined\" is both",
+            "explode": false,
+            "in": "query",
+            "name": "type",
+            "schema": {
+              "default": "combined",
+              "description": "Which traffic to count. \"relayed\" is what servers carried and the only billed traffic; \"p2p\" is what exporting clients say they served peer to peer; \"combined\" is both",
+              "enum": [
+                "relayed",
+                "p2p",
+                "combined"
+              ],
               "type": "string"
             }
           },
@@ -2213,7 +2238,7 @@
             "description": "Error"
           }
         },
-        "summary": "Query relayed traffic the caller can see",
+        "summary": "Query traffic the caller can see",
         "tags": [
           "management"
         ]
