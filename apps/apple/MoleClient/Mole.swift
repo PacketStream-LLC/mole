@@ -1,14 +1,68 @@
 import AppKit
 import Observation
+import SwiftUI
 
 /// The mole CLI inside the app, and the daemon it runs. Everything mole does stays in the CLI:
-/// this starts it and reads what it prints.
+/// this starts it, answers what it asks, and reads what it prints.
 @MainActor @Observable final class Mole {
     static let shared = Mole()
 
-    struct Tunnel: Identifiable {
-        let id, name, mode: String
+    /// What `mole tunnel list --json` and `mole list --json` print; `client_id` is this Mac's, empty until the daemon has registered.
+    struct TunnelList: Decodable {
+        struct Row: Decodable, Identifiable {
+            let id, name, client_id, mode: String
+            var client_name, target, proxy_protocol: String?
+        }
+
+        var client_id = ""
+        var tunnels: [Row] = []
     }
+
+    /// What `mole traffic --json` counted, summed.
+    struct Traffic: Decodable {
+        struct Row: Decodable {
+            let bytes_up, bytes_down, streams_opened: UInt64
+            let bucket: String?
+            /// `relayed` or `p2p` when grouped by it; a tower from before peer-to-peer was counted says nothing, and counted only relayed.
+            var type: String?
+            var at: Date? { bucket.flatMap { try? Date($0, strategy: .iso8601) } }
+            var path: String { type == "p2p" ? "Peer-to-peer" : "Relayed" }
+        }
+        let rows: [Row]
+        var up: UInt64 { rows.reduce(0) { $0 + $1.bytes_up } }
+        var down: UInt64 { rows.reduce(0) { $0 + $1.bytes_down } }
+        var streams: UInt64 { rows.reduce(0) { $0 + $1.streams_opened } }
+    }
+    private(set) var traffic: Traffic?
+
+    /// What the daemon itself served since it started: the tower never sees the peer-to-peer part.
+    struct Served: Decodable {
+        struct Path: Decodable { let bytes_up, bytes_down, streams_opened: UInt64; let streams_open: Int }
+        let relayed, direct: Path
+    }
+    private(set) var served: Served?
+
+    /// One reading of what flowed in the two seconds before it, for the dashboard's graphs.
+    struct Sample: Identifiable {
+        let id: Int
+        let at: Date
+        let up, down: Double
+        let direct, relayed: Int
+    }
+    private(set) var samples: [Sample] = []
+    private var sampled: Served?
+    private var sampler: Task<Void, Never>?
+
+    private func sample() {
+        let total = { (s: Served?) in ((s?.direct.bytes_up ?? 0) + (s?.relayed.bytes_up ?? 0), (s?.direct.bytes_down ?? 0) + (s?.relayed.bytes_down ?? 0)) }
+        let (a, b) = (total(sampled), total(served))
+        // A restarted daemon counts from nothing again: that is no traffic, not a negative one.
+        let rate = { (new: UInt64, old: UInt64) in new >= old ? Double(new - old) / 2 : 0 }
+        let next = Sample(id: (samples.last?.id ?? 0) + 1, at: .now, up: rate(b.0, a.0), down: rate(b.1, a.1), direct: served?.direct.streams_open ?? 0, relayed: served?.relayed.streams_open ?? 0)
+        samples = Array((samples + [next]).suffix(150))
+        sampled = served
+    }
+    private(set) var trafficError = ""
 
     enum Daemon: Equatable {
         case stopped, running
@@ -16,10 +70,49 @@ import Observation
         case failed(String)
     }
 
+    /// What `mole login --ask-json` asks: a username, a password, or something the tower wants at sign-in.
+    struct Question: Decodable, Equatable {
+        struct Choice: Decodable, Hashable {
+            let value: String
+            var label: String?
+        }
+
+        let ask, label: String
+        var description: String?
+        var secret: Bool?
+        var choices: [Choice]?
+    }
+
     /// What `mole whoami` says, or nil when signed out.
     private(set) var identity: [String: String]?
-    private(set) var tunnels: [Tunnel] = []
+    /// This Mac's tunnels with their targets, and every tunnel it reaches on the tower; nil until they have been read.
+    private(set) var mine: TunnelList?
+    private(set) var reachable: TunnelList?
+    /// Why the tunnels could not be listed; the last lists stand meanwhile.
+    private(set) var tunnelsError = ""
+    /// Why the tower could not be asked who is signed in; the last answer stands meanwhile.
+    private(set) var unreachable = ""
     private(set) var daemon = Daemon.stopped
+    /// A line the daemon said, numbered so that it stays the same line as older ones are dropped.
+    struct Line: Identifiable {
+        let id: Int
+        let text: String
+    }
+
+    /// The daemon's output, newest last.
+    private(set) var logs: [Line] = []
+
+    /// A sign-in under way, what it waits to be told, and why the last one ended.
+    private(set) var signingIn = false
+    private(set) var question: Question?
+    private(set) var signInError = ""
+    /// Counts sign-ins that worked, for what waits on one.
+    private(set) var signIns = 0
+
+    /// The tower to sign in to, as typed. Kept across launches; an installer may set it.
+    var tower: String = UserDefaults.standard.string(forKey: "tower") ?? "" {
+        didSet { UserDefaults.standard.set(tower, forKey: "tower") }
+    }
 
     /// Whether the daemon should run while signed in. Kept across launches.
     var serving: Bool = UserDefaults.standard.object(forKey: "serving") as? Bool ?? true {
@@ -29,33 +122,197 @@ import Observation
         }
     }
 
+    /// Whether the daemon tells the tower what it served peer to peer. Kept across launches.
+    var reporting: Bool = UserDefaults.standard.object(forKey: "reporting") as? Bool ?? true {
+        didSet {
+            UserDefaults.standard.set(reporting, forKey: "reporting")
+            guard reporting != oldValue, let ending = process else { return }
+            stop()
+            // The daemon reads it once, as it starts; the old one leaves the tower before the next takes its place.
+            restarting += 1
+            DispatchQueue.global().async {
+                ending.waitUntilExit()
+                DispatchQueue.main.async {
+                    MainActor.assumeIsolated {
+                        self.restarting -= 1
+                        self.reconcile()
+                    }
+                }
+            }
+        }
+    }
+
     private let cli = Bundle.main.bundleURL.appending(path: "Contents/Helpers/mole")
     private var process: Process?
-    private var lastLine = ""
+    /// Daemons stopped for a restart that have not exited yet: nothing else may start the next one meanwhile.
+    private var restarting = 0
+    private var login: Process?
+    private var answers: FileHandle?
+    private var refreshes = 0
+    private var lines = 0
+    private var retry: Task<Void, Never>?
+
+    // MARK: State
 
     func refresh() async {
+        // Several ask at once (the dashboard, a sign-in, the menu): only the newest answer is kept.
+        refreshes += 1
+        let current = refreshes
         let who = await run(["whoami"])
-        identity = who.ok ? Self.fields(who.out) : nil
-        if identity != nil {
-            let list = await run(["tunnel", "list"])
-            tunnels = list.ok ? Self.tunnels(list.out) : []
+        guard current == refreshes else { return }
+        retry?.cancel()
+        retry = nil
+        if who.ok {
+            identity = Self.fields(who.out)
+            unreachable = ""
+        } else if who.said.hasPrefix("error: query "), !who.said.contains("status 401"), !who.said.contains("run `login` again") {
+            // The tower did not answer: that is not being signed out (a login that can no longer be refreshed is), and the daemon keeps its own connection.
+            unreachable = Self.reason(who.said)
+            retry = Task {
+                try? await Task.sleep(for: .seconds(5))
+                if !Task.isCancelled { await refresh() }
+            }
         } else {
-            tunnels = []
+            (identity, unreachable) = (nil, "")
+        }
+        if identity == nil {
+            (mine, reachable, tunnelsError, traffic) = (nil, nil, "", nil)
+        } else if unreachable.isEmpty {
+            async let own = run(["tunnel", "list", "--json"])
+            async let all = run(["list", "--json"])
+            async let carried = run(["traffic", "--json", "--step", "1h", "--by", "type"])
+            var (o, a, c) = await (own, all, carried)
+            // A tower from before peer-to-peer was counted refuses the grouping: its numbers are all relayed.
+            if !c.ok, c.said.contains("unknown group_by") { c = await run(["traffic", "--json", "--step", "1h"]) }
+            guard current == refreshes else { return }
+            if let t = try? JSONDecoder().decode(Traffic.self, from: Data(c.out.utf8)) { traffic = t }
+            trafficError = c.ok ? "" : Self.reason(c.said)
+            if let m = try? JSONDecoder().decode(TunnelList.self, from: Data(o.out.utf8)),
+               let r = try? JSONDecoder().decode(TunnelList.self, from: Data(a.out.utf8)) {
+                (mine, reachable, tunnelsError) = (m, r, "")
+            } else {
+                let said = Self.reason(o.ok ? a.said : o.said)
+                tunnelsError = said.isEmpty ? "The tunnels could not be read." : said
+            }
         }
         reconcile()
     }
 
-    /// Sign-in continues in Terminal: the CLI opens the browser and asks what the tower wants there.
-    func signIn(tower: String) throws {
-        guard let url = URL(string: tower), ["http", "https"].contains(url.scheme), url.host() != nil else {
-            throw CocoaError(.fileReadInvalidFileName, userInfo: [NSLocalizedDescriptionKey: "That is not a tower address. It looks like https://tower.example.com."])
+    /// Adds a tunnel to this Mac, as `mole tunnel add` does; what the CLI said when it refused, or nothing.
+    func addTunnel(target: String, name: String, mode: String, proxyProtocol: String) async -> String {
+        var arguments = ["tunnel", "add", "--json"]
+        if !name.isEmpty { arguments += ["--name", name] }
+        if !mode.isEmpty { arguments += ["--mode", mode] }
+        if !proxyProtocol.isEmpty { arguments += ["--proxy-protocol", proxyProtocol] }
+        return await change(arguments + ["--", target])
+    }
+
+    /// Removes a tunnel by id; what the CLI said when it refused, or nothing.
+    func removeTunnel(_ id: String) async -> String {
+        await change(["tunnel", "remove", "--", id])
+    }
+
+    private func change(_ arguments: [String]) async -> String {
+        let done = await run(arguments)
+        await refresh()
+        if done.ok { return "" }
+        return done.said.isEmpty ? "The mole CLI did not run." : Self.reason(done.said)
+    }
+
+    /// The tower's address as the CLI takes it: a bare name is https.
+    var towerURL: URL? {
+        let typed = tower.trimmingCharacters(in: .whitespaces)
+        guard !typed.isEmpty, let url = URL(string: typed.contains("://") ? typed : "https://" + typed),
+              ["http", "https"].contains(url.scheme), url.host() != nil else { return nil }
+        return url
+    }
+
+    // MARK: Signing in
+
+    /// Signs this Mac in: the CLI opens the browser or asks here, through `question`.
+    func signIn() {
+        guard !signingIn else { return }
+        guard let url = towerURL else {
+            signInError = "That is not a tower address. It looks like tower.example.com."
+            return
         }
-        let quote = { (s: String) in "'" + s.replacing("'", with: "'\\''") + "'" }
-        let script = FileManager.default.temporaryDirectory.appending(path: "mole-login.command")
-        try "#!/bin/sh\nexec \(quote(cli.path)) login --tower \(quote(url.absoluteString))\n"
-            .write(to: script, atomically: true, encoding: .utf8)
-        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: script.path)
-        NSWorkspace.shared.open(script)
+        let p = Process()
+        p.executableURL = cli
+        p.arguments = ["login", "--tower", url.absoluteString, "--ask-json"]
+        let input = Pipe(), output = Pipe(), errors = Pipe()
+        p.standardInput = input
+        p.standardOutput = output
+        p.standardError = errors
+        var pending = Data(), said = ""
+        output.fileHandleForReading.readabilityHandler = { handle in
+            let data = handle.availableData
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated {
+                    pending.append(data)
+                    while let end = pending.firstIndex(of: 0x0A) {
+                        let line = pending[pending.startIndex..<end]
+                        pending.removeSubrange(pending.startIndex...end)
+                        if let q = try? JSONDecoder().decode(Question.self, from: line), p === self.login {
+                            self.question = q
+                            NSApp.activate()
+                        }
+                    }
+                }
+            }
+        }
+        errors.fileHandleForReading.readabilityHandler = { handle in
+            let text = String(decoding: handle.availableData, as: UTF8.self)
+            DispatchQueue.main.async { said += text }
+        }
+        p.terminationHandler = { ended in
+            output.fileHandleForReading.readabilityHandler = nil
+            errors.fileHandleForReading.readabilityHandler = nil
+            // Its reason is often its last words, written as it exits: read them before it is judged.
+            let rest = String(decoding: errors.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated {
+                    said += rest
+                    guard ended === self.login else { return }
+                    self.login = nil
+                    self.answers = nil
+                    self.signingIn = false
+                    self.question = nil
+                    if ended.terminationStatus == 0 {
+                        self.signIns += 1
+                        Task { await self.refresh() }
+                    } else {
+                        self.signInError = Self.reason(said.split(whereSeparator: \.isNewline).last.map(String.init) ?? "Signing in did not finish.")
+                    }
+                }
+            }
+        }
+        do {
+            try p.run()
+            login = p
+            answers = input.fileHandleForWriting
+            signingIn = true
+            signInError = ""
+        } catch {
+            signInError = error.localizedDescription
+        }
+    }
+
+    /// Answers `question`.
+    func answer(_ text: String) {
+        guard question != nil, let answers else { return }
+        question = nil
+        try? answers.write(contentsOf: Data((text + "\n").utf8))
+    }
+
+    func cancelSignIn() {
+        let ending = login
+        // The CLI waiting for an answer does not see the signal: the end of its input is what cancels it.
+        try? answers?.close()
+        login = nil
+        answers = nil
+        signingIn = false
+        question = nil
+        ending?.terminate()
     }
 
     func signOut() async {
@@ -63,38 +320,79 @@ import Observation
         await refresh()
     }
 
+    /// The tower's console, in the browser.
+    func openConsole() {
+        if let tower = identity?["tower"], let url = URL(string: tower) { NSWorkspace.shared.open(url) }
+    }
+
+    // MARK: The daemon
+
     /// For quitting: the daemon gets its signal and the time to leave the tower cleanly.
     /// shortcut: a crash of the app leaves the daemon running, a launchd agent when that matters.
     func stopAndWait() {
+        cancelSignIn()
         let ending = process
         stop()
         ending?.waitUntilExit()
     }
 
     private func reconcile() {
-        if serving, identity != nil { start() } else { stop() }
+        if serving, !signedOut { start() } else { stop() }
     }
 
     private func start() {
-        guard process == nil else { return }
+        guard process == nil, restarting == 0 else { return }
         let p = Process()
         p.executableURL = cli
-        p.arguments = ["daemon"]
+        p.arguments = ["daemon", "--stats-json"] + (reporting ? [] : ["--disable-traffic-report"])
         let pipe = Pipe()
         p.standardOutput = pipe
         p.standardError = pipe
+        // A line can arrive in two reads: what follows the last newline waits for the rest.
+        var pending = Data(), last: String?
+        let take = { (data: Data) in
+            pending.append(data)
+            guard let end = pending.lastIndex(of: 0x0A) else { return }
+            let lines = String(decoding: pending[pending.startIndex...end], as: UTF8.self).split(whereSeparator: \.isNewline).map(String.init)
+            pending.removeSubrange(pending.startIndex...end)
+            // The counters come on the same pipe as what it says: they are numbers to show, not lines to read.
+            let said = lines.filter { line in
+                guard line.hasPrefix("{\"stats\":") else { return true }
+                if let s = try? JSONDecoder().decode([String: Served].self, from: Data(line.utf8))["stats"] { self.served = s }
+                return false
+            }
+            guard !said.isEmpty else { return }
+            last = said.last ?? last
+            self.logs = Array((self.logs + said.map { self.lines += 1; return Line(id: self.lines, text: $0) }).suffix(300))
+        }
         pipe.fileHandleForReading.readabilityHandler = { handle in
-            let text = String(decoding: handle.availableData, as: UTF8.self)
-            guard let line = text.split(whereSeparator: \.isNewline).last else { return }
-            Task { @MainActor in self.lastLine = String(line) }
+            let data = handle.availableData
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated { take(data) }
+            }
         }
         p.terminationHandler = { ended in
             pipe.fileHandleForReading.readabilityHandler = nil
-            Task { @MainActor in self.ended(ended) }
+            // Why it ended is its last line, written as it exits: read it before saying why.
+            let rest = pipe.fileHandleForReading.readDataToEndOfFile()
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated {
+                    take(rest + [0x0A])
+                    self.ended(ended, saying: last)
+                }
+            }
         }
         do {
             try p.run()
             process = p
+            (served, sampled) = (nil, nil)
+            sampler?.cancel()
+            sampler = Task {
+                while !Task.isCancelled {
+                    try? await Task.sleep(for: .seconds(2))
+                    if !Task.isCancelled { sample() }
+                }
+            }
             daemon = .running
         } catch {
             daemon = .failed(error.localizedDescription)
@@ -107,36 +405,55 @@ import Observation
             return
         }
         process = nil
+        sampler?.cancel()
         daemon = .stopped
         p.terminate()
     }
 
-    private func ended(_ p: Process) {
+    private func ended(_ p: Process, saying last: String?) {
         // One that was stopped is no longer the current one.
         guard p === process else { return }
         process = nil
-        daemon = .failed(lastLine.isEmpty ? "mole daemon ended (\(p.terminationStatus))" : lastLine)
+        sampler?.cancel()
+        daemon = .failed(Self.reason(last ?? "mole daemon ended (\(p.terminationStatus))"))
         Task {
             try? await Task.sleep(for: .seconds(5))
             if case .failed = daemon { await refresh() }
         }
     }
 
-    private func run(_ arguments: [String]) async -> (ok: Bool, out: String) {
+    /// Runs the CLI once: whether it worked, what it printed, and the last line it said on stderr (its `error:` when it failed).
+    private func run(_ arguments: [String]) async -> (ok: Bool, out: String, said: String) {
         let cli = cli
         return await Task.detached {
             let p = Process()
             p.executableURL = cli
             p.arguments = arguments
-            let out = Pipe()
+            let out = Pipe(), errors = Pipe()
             p.standardOutput = out
-            p.standardError = FileHandle.nullDevice
+            p.standardError = errors
             p.standardInput = FileHandle.nullDevice
-            guard (try? p.run()) != nil else { return (false, "") }
+            guard (try? p.run()) != nil else { return (false, "", "") }
+            // The CLI waits on a silent tower for as long as the connection hangs: it is given 20 seconds.
+            let began = ContinuousClock.now
+            DispatchQueue.global().asyncAfter(deadline: .now() + 20) { if p.isRunning { p.terminate() } }
+            // shortcut: stderr is read after stdout, so more than a pipe of it (64 KB) would stall the CLI; read both at once if a command turns verbose.
             let data = out.fileHandleForReading.readDataToEndOfFile()
+            let said = String(decoding: errors.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
             p.waitUntilExit()
-            return (p.terminationStatus == 0, String(decoding: data, as: UTF8.self))
+            if p.terminationStatus != 0, ContinuousClock.now - began >= .seconds(20) {
+                return (false, "", "error: query the tower: no answer in 20 seconds")
+            }
+            return (p.terminationStatus == 0, String(decoding: data, as: UTF8.self), said.split(whereSeparator: \.isNewline).last.map(String.init) ?? "")
         }.value
+    }
+
+    /// The CLI's last line as a person reads it: the tower's own reason when it gave one as JSON.
+    nonisolated static func reason(_ line: String) -> String {
+        if let detail = line.firstMatch(of: /"detail":"((?:[^"\\]|\\.)*)"/)?.1, !detail.isEmpty {
+            return detail.prefix(1).uppercased() + detail.dropFirst() + "."
+        }
+        return line.hasPrefix("error: ") ? String(line.dropFirst(7)) : line
     }
 
     /// `key:   value` lines, as whoami prints.
@@ -149,13 +466,58 @@ import Observation
         }
         return out
     }
+}
 
-    /// `id<tab>name<tab>[mode]` lines, as tunnel list prints.
-    nonisolated static func tunnels(_ text: String) -> [Tunnel] {
-        text.split(whereSeparator: \.isNewline).compactMap { line in
-            let parts = line.split(separator: "\t").map(String.init)
-            guard parts.count == 3 else { return nil }
-            return Tunnel(id: parts[0], name: parts[1], mode: parts[2].trimmingCharacters(in: ["[", "]"]))
+// MARK: - The daemon's state, as a colour and a sentence
+
+extension Mole {
+    /// A tower that does not answer says nothing either way: the CLI asks it only when a login is stored.
+    var signedOut: Bool { identity == nil && unreachable.isEmpty }
+
+    var title: String {
+        if identity == nil { return unreachable.isEmpty ? "Not signed in" : "Tower unreachable" }
+        switch daemon {
+        case .running: return "Serving"
+        case .stopped: return "Off"
+        case .failed: return "Stopped"
         }
+    }
+
+    /// The tower's host name, as a person knows it.
+    var towerHost: String {
+        URL(string: identity?["tower"] ?? "")?.host() ?? identity?["tower"] ?? ""
+    }
+
+    var detail: String {
+        guard identity != nil else { return unreachable.isEmpty ? "Sign in to connect this Mac" : "Trying again shortly" }
+        return person.isEmpty ? towerHost : "\(person) on \(towerHost)"
+    }
+
+    /// Who is signed in, as the tower names them; never an id, which says nothing to a person.
+    var person: String {
+        [identity?["name"], identity?["username"]].compactMap { $0 }.first { !$0.isEmpty } ?? ""
+    }
+
+    var tint: Color {
+        if identity == nil { return .gray }
+        switch daemon {
+        case .running: return .green
+        case .stopped: return .gray
+        case .failed: return .red
+        }
+    }
+
+    /// What stopped the daemon, when it is more than being turned off.
+    var problem: String {
+        if !unreachable.isEmpty { return unreachable }
+        if case .failed(let why) = daemon, !signedOut { return why }
+        return ""
+    }
+}
+
+extension Badge {
+    /// The daemon's badge, as the menu bar panel and the dashboard show it.
+    @MainActor init(mole: Mole, size: CGFloat) {
+        self.init(image: .mole(filled: mole.daemon == .running, size: size * 0.55), on: mole.daemon == .running && mole.identity != nil, tint: mole.tint, size: size)
     }
 }
