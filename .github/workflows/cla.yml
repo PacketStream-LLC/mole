@@ -1,0 +1,37 @@
+# Asks whoever opens a pull request to sign CLA.md, and records the signatures on the
+# cla-signatures branch. PacketStream can only change mole's license while it holds
+# these rights for every contribution.
+name: cla
+
+on:
+  issue_comment:
+    types: [created]
+  # Runs from main with a write token, and never checks out the pull request's code.
+  pull_request_target:
+    types: [opened, closed, synchronize]
+
+permissions:
+  actions: write
+  contents: write
+  pull-requests: write
+  statuses: write
+
+jobs:
+  cla:
+    name: Contributor License Agreement
+    runs-on: ubuntu-latest
+    if: >-
+      github.event_name == 'pull_request_target' ||
+      (github.event.issue.pull_request &&
+       (github.event.comment.body == 'recheck' ||
+        github.event.comment.body == 'I have read the CLA Document and I hereby sign the CLA'))
+    steps:
+      # Pinned to the commit of v2.6.1: this job holds a write token.
+      - uses: contributor-assistant/github-action@ca4a40a7d1004f18d9960b404b97e5f30a505a08
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          path-to-document: https://github.com/PacketStream-LLC/mole/blob/main/CLA.md
+          path-to-signatures: signatures/cla.json
+          branch: cla-signatures
+          allowlist: Alex4386,kakaruta,Lawrence5584,dependabot[bot],github-actions[bot]
