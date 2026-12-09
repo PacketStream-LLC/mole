@@ -64,3 +64,7 @@ func main() { cli.ExecuteServer() }
 The extension points are `auth.Register` (an auth provider and its ownership store),
 `cli.SetDefaultTowerURL` / `cli.SetLoginCallbackPage` / `cli.AddLoginInput` (the
 client's defaults) and `webui.Override` (the admin UI the tower serves).
+
+## License
+
+[GNU Affero General Public License v3.0](LICENSE).
