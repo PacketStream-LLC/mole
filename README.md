@@ -4,15 +4,8 @@ Tunneling at your service. A client exports a local service as a tunnel, and an 
 consumer elsewhere reaches it as if it were local, through a relay server you run or
 peer to peer over WebRTC.
 
-| Part | What it does |
-| --- | --- |
-| Tower | Control plane: accounts, the registry of tunnels, clients and servers, and setting up sessions. |
-| Server | Data plane: carries `relayed` tunnels, exports them as Unix sockets, and meshes with other servers. |
-| Client | Runs next to your service: exports local ports as tunnels and reaches tunnels it may use. |
-| Web UI | The management console, served by the tower. |
-
-More: [authentication](docs/authentication.md), [relay traffic](docs/traffic.md),
-[running several towers](docs/cluster.md).
+More: [architecture](docs/architecture.md), [authentication](docs/authentication.md),
+[relay traffic](docs/traffic.md), [running several towers](docs/cluster.md).
 
 ## Quick start
 
