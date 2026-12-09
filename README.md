@@ -14,10 +14,15 @@ peer to peer over WebRTC.
 More: [authentication](docs/authentication.md), [relay traffic](docs/traffic.md),
 [running several towers](docs/cluster.md).
 
-## Run it
+## Quick start
 
-The quickest way is the compose file, which starts a tower and a server from the
-published image:
+The quickest way to try mole is PacketStream's hosted service: the tower and the relay
+servers are run for you, so you only install the client. Create yours at
+[portal.packet.stream](https://portal.packet.stream).
+
+## Run your own
+
+The compose file starts a tower and a server from the published image:
 
 ```sh
 export MOLE_SEED_TOKEN=$(openssl rand -hex 32)
