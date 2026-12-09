@@ -218,6 +218,9 @@ type ClientConfig struct {
 	// then go through a server. For a deployment that forbids outbound UDP or wants
 	// every session on a path it can observe.
 	DisableWebRTC bool `json:"disable_webrtc,omitempty" env:"MOLE_CLIENT_DISABLE_WEBRTC"`
+	// DisableTrafficReport stops this client telling the tower how much it served peer
+	// to peer. Those sessions then show no traffic anywhere but on this machine.
+	DisableTrafficReport bool `json:"disable_traffic_report,omitempty" env:"MOLE_CLIENT_DISABLE_TRAFFIC_REPORT"`
 	// ICEServers are STUN/TURN URLs for the peer-to-peer path. Empty uses a public
 	// STUN server.
 	ICEServers []string `json:"ice_servers,omitempty" env:"MOLE_CLIENT_ICE_SERVERS"`

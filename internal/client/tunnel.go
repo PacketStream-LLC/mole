@@ -279,21 +279,85 @@ func (c *Client) serveStream(stream net.Conn, relayed bool) {
 	if err := transport.WriteStreamHelloAck(stream, protocol.StreamHelloAck{OK: true}); err != nil {
 		return
 	}
-	pipe(stream, local)
+	st := &c.direct
+	var sess *p2pSession
+	if relayed {
+		st = &c.relayed
+	} else if c.p2pTraffic != nil {
+		// The session is the one the tower brokered, not whatever the consumer's hello says.
+		sess = c.p2pTraffic.begin(c.ticketSession(hello.Ticket), hello.TunnelID)
+		defer c.p2pTraffic.end(sess)
+	}
+	st.streams.Add(1)
+	st.open.Add(1)
+	defer st.open.Add(-1)
+	pipe(stream, local, st, sess)
 }
 
-func pipe(a, b net.Conn) {
+// pathCounters counts the streams served over one path, as they flow.
+type pathCounters struct {
+	up, down, streams atomic.Uint64
+	open              atomic.Int64
+}
+
+// PathStats is what this client served over one path since it started. Up is consumer to
+// target, Down target to consumer.
+type PathStats struct {
+	Up      uint64 `json:"bytes_up"`
+	Down    uint64 `json:"bytes_down"`
+	Streams uint64 `json:"streams_opened"`
+	Open    int64  `json:"streams_open"`
+}
+
+// Stats is what this client served itself, whether or not it reports the peer-to-peer
+// part to the tower.
+type Stats struct {
+	Relayed PathStats `json:"relayed"`
+	Direct  PathStats `json:"direct"`
+}
+
+// Stats reports what this client has served since it started.
+func (c *Client) Stats() Stats {
+	read := func(p *pathCounters) PathStats {
+		return PathStats{Up: p.up.Load(), Down: p.down.Load(), Streams: p.streams.Load(), Open: p.open.Load()}
+	}
+	return Stats{Relayed: read(&c.relayed), Direct: read(&c.direct)}
+}
+
+// countingWriter adds what it wrote to this client's running total and, for a
+// peer-to-peer stream that is reported to the tower, to its session.
+type countingWriter struct {
+	io.Writer
+	n, session *atomic.Uint64
+}
+
+func (w countingWriter) Write(p []byte) (int, error) {
+	n, err := w.Writer.Write(p)
+	w.n.Add(uint64(n))
+	if w.session != nil {
+		w.session.Add(uint64(n))
+	}
+	return n, err
+}
+
+// pipe copies between the consumer's stream and the local target until either ends.
+// sess is nil for a stream that is not reported to the tower.
+func pipe(stream, local net.Conn, st *pathCounters, sess *p2pSession) {
+	var sessUp, sessDown *atomic.Uint64
+	if sess != nil {
+		sessUp, sessDown = &sess.up, &sess.down
+	}
 	var wg sync.WaitGroup
 	wg.Add(2)
 	go func() {
 		defer wg.Done()
-		_, _ = io.Copy(a, b)
-		_ = a.SetDeadline(time.Now())
+		_, _ = io.Copy(countingWriter{stream, &st.down, sessDown}, local)
+		_ = stream.SetDeadline(time.Now())
 	}()
 	go func() {
 		defer wg.Done()
-		_, _ = io.Copy(b, a)
-		_ = b.SetDeadline(time.Now())
+		_, _ = io.Copy(countingWriter{local, &st.up, sessUp}, stream)
+		_ = local.SetDeadline(time.Now())
 	}()
 	wg.Wait()
 }

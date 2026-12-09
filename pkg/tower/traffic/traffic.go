@@ -15,13 +15,26 @@ import (
 	"github.com/PacketStream-LLC/mole/internal/protocol"
 )
 
+// Paths a session's bytes can take. Relayed is counted by the servers that carried it.
+// P2P crosses no server, so it is only what the exporting client says it served: never
+// bill from it.
+const (
+	PathRelayed = "relayed"
+	PathP2P     = "p2p"
+)
+
 // Event is one attributed traffic delta: the bytes one server relayed for one session
-// and leg over one report window.
+// and leg over one report window, or the bytes an exporting client reported serving
+// peer to peer.
 type Event struct {
+	// ServerID is empty on a peer-to-peer event, which is what keeps its stored row
+	// apart from every relayed one.
 	ServerID  string
 	SessionID string
 	TunnelID  string
 	Leg       protocol.TrafficLeg
+	// Path is PathRelayed or PathP2P.
+	Path string
 
 	ExporterClientID string
 	OwnerID          string
@@ -78,6 +91,7 @@ const (
 	DimOwner      Dim = "owner"
 	DimSession    Dim = "session"
 	DimLeg        Dim = "leg"
+	DimType       Dim = "type"
 	DimSrcIP      Dim = "src_ip"
 	DimDstIP      Dim = "dst_ip"
 	DimProtocol   Dim = "protocol"
@@ -98,10 +112,10 @@ func ParseDims(names []string) ([]Dim, error) {
 				continue
 			}
 			switch d {
-			case DimTunnel, DimConsumer, DimServer, DimOwner, DimSession, DimLeg,
+			case DimTunnel, DimConsumer, DimServer, DimOwner, DimSession, DimLeg, DimType,
 				DimSrcIP, DimDstIP, DimProtocol, DimDenyReason:
 			default:
-				return nil, fmt.Errorf("unknown group_by %q: use tunnel, consumer, server, owner, session, leg, "+
+				return nil, fmt.Errorf("unknown group_by %q: use tunnel, consumer, server, owner, session, leg, type, "+
 					"src_ip, dst_ip, protocol or deny_reason", d)
 			}
 			if !seen[d] {
@@ -131,6 +145,8 @@ type Query struct {
 	DstIP      string
 	// Legs restricts the legs counted; empty counts both.
 	Legs []protocol.TrafficLeg
+	// Path restricts the rows to PathRelayed or PathP2P; empty counts both.
+	Path string
 
 	// Scope restricts the rows to ones whose exporter OR consumer belongs to one of
 	// these owners. Nil means unrestricted, for an admin; an empty, non-nil slice
@@ -148,6 +164,7 @@ type Row struct {
 	OwnerID       string
 	SessionID     string
 	Leg           string
+	Type          string
 	SrcIP         string
 	DstIP         string
 	Protocol      string
@@ -182,6 +199,7 @@ var dimColumns = map[Dim]string{
 	DimOwner:    "owner_id",
 	DimSession:  "session_id",
 	DimLeg:      "leg",
+	DimType:     "path",
 
 	DimSrcIP:      "src_ip",
 	DimDstIP:      "dst_ip",
@@ -203,6 +221,8 @@ func (r *Row) setDim(d Dim, v string) {
 		r.SessionID = v
 	case DimLeg:
 		r.Leg = v
+	case DimType:
+		r.Type = v
 	case DimSrcIP:
 		r.SrcIP = v
 	case DimDstIP:

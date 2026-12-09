@@ -1,8 +1,6 @@
 package server
 
 import (
-	"context"
-	"errors"
 	"net/netip"
 	"sync"
 	"testing"
@@ -111,65 +109,6 @@ func TestTrafficMeterMergesStreamsAndSkipsIdle(t *testing.T) {
 	}
 	if idle := meter.collect(); len(idle) != 0 {
 		t.Fatalf("idle streams were reported: %+v", idle)
-	}
-}
-
-// A report the tower did not acknowledge is resent, under the same sequence number,
-// before anything newer, and nothing is lost meanwhile.
-func TestTrafficReporterResendsUnacknowledgedInOrder(t *testing.T) {
-	meter := newTrafficMeter()
-	var (
-		fail bool
-		sent []protocol.TrafficReportPayload
-	)
-	rep := newTrafficReporter(meter, func(_ context.Context, p protocol.TrafficReportPayload) error {
-		if fail {
-			return errors.New("tower unreachable")
-		}
-		sent = append(sent, p)
-		return nil
-	})
-	m := meter.open(protocol.StreamHello{SessionID: "s1", TunnelID: "t1"}, protocol.TrafficLegBoth, streamOrigin{})
-
-	fail = true
-	m.up.Add(1)
-	rep.flush(context.Background())
-	m.up.Add(2)
-	rep.flush(context.Background())
-	if len(rep.pending) != 2 {
-		t.Fatalf("pending = %d, want 2", len(rep.pending))
-	}
-
-	fail = false
-	m.up.Add(4)
-	rep.flush(context.Background())
-	if len(sent) != 3 || len(rep.pending) != 0 {
-		t.Fatalf("sent %d reports, %d pending; want 3 and 0", len(sent), len(rep.pending))
-	}
-	var total uint64
-	for i, p := range sent {
-		if i > 0 && p.Seq != sent[i-1].Seq+1 {
-			t.Fatalf("sequence went %d -> %d", sent[i-1].Seq, p.Seq)
-		}
-		u, _ := sumRecords(p.Records)
-		total += u
-	}
-	if total != 7 {
-		t.Fatalf("delivered %d bytes, want 7", total)
-	}
-}
-
-// An empty window sends nothing, so a quiet server does not spend sequence numbers.
-func TestTrafficReporterSkipsEmptyWindows(t *testing.T) {
-	calls := 0
-	rep := newTrafficReporter(newTrafficMeter(), func(context.Context, protocol.TrafficReportPayload) error {
-		calls++
-		return nil
-	})
-	seq := rep.seq
-	rep.flush(context.Background())
-	if calls != 0 || rep.seq != seq {
-		t.Fatalf("an empty window was reported")
 	}
 }
 

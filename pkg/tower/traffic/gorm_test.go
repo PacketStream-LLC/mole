@@ -179,3 +179,98 @@ func TestPipelineRetriesInOrderAndPushesBack(t *testing.T) {
 		t.Fatalf("written out of order: %+v", sink.written)
 	}
 }
+
+// Peer-to-peer rows are stored apart from relayed ones, so a query for one type never
+// counts the other and a query for both can tell them apart.
+func TestGORMKeepsPathsApart(t *testing.T) {
+	g := newTestGORM(t)
+	ctx := context.Background()
+	relayed := event("s1", "srv", protocol.TrafficLegBoth, base, 100, 10)
+	relayed.Path = PathRelayed
+	p2p := event("s2", "", protocol.TrafficLegBoth, base, 7, 5)
+	p2p.Path = PathP2P
+	if err := g.Write(ctx, []Event{relayed, p2p}); err != nil {
+		t.Fatal(err)
+	}
+
+	q := Query{From: base.Add(-time.Hour), To: base.Add(time.Hour)}
+	for path, want := range map[string]uint64{"": 107, PathRelayed: 100, PathP2P: 7} {
+		q.Path = path
+		rows, err := g.Query(ctx, q)
+		if err != nil || len(rows) != 1 || rows[0].BytesUp != want {
+			t.Errorf("path %q: got %+v, %v; want %d bytes up", path, rows, err, want)
+		}
+	}
+	q.Path, q.GroupBy = "", []Dim{DimType}
+	rows, err := g.Query(ctx, q)
+	if err != nil || len(rows) != 2 {
+		t.Fatalf("grouped by type: %+v, %v", rows, err)
+	}
+	for _, r := range rows {
+		if want := map[string]uint64{PathRelayed: 100, PathP2P: 7}[r.Type]; r.BytesUp != want {
+			t.Errorf("type %q has %d bytes up, want %d", r.Type, r.BytesUp, want)
+		}
+	}
+}
+
+// A table from before peer-to-peer was counted migrates itself, and what it held is
+// relayed.
+func TestGORMMigratesExistingRowsAsRelayed(t *testing.T) {
+	g := newTestGORM(t)
+	ctx := context.Background()
+	if err := g.db.Exec("ALTER TABLE traffic_minutes DROP COLUMN path").Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := g.db.Exec("INSERT INTO traffic_minutes (bucket, session_id, server_id, leg, bytes_up) VALUES (?, 'old', 'srv', 'both', 42)",
+		base.Unix()).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := g.db.AutoMigrate(&model.TrafficMinute{}); err != nil {
+		t.Fatal(err)
+	}
+	rows, err := g.Query(ctx, Query{From: base.Add(-time.Hour), To: base.Add(time.Hour), Path: PathRelayed})
+	if err != nil || len(rows) != 1 || rows[0].BytesUp != 42 {
+		t.Fatalf("the old row is not relayed: %+v, %v", rows, err)
+	}
+	if rows, _ := g.Query(ctx, Query{From: base.Add(-time.Hour), To: base.Add(time.Hour), Path: PathP2P}); len(rows) != 0 {
+		t.Fatalf("the old row reads as peer-to-peer: %+v", rows)
+	}
+}
+
+// A peer-to-peer session id may be only the reporting client's word, so two clients
+// naming the same session for their own tunnels keep their own rows.
+func TestGORMKeepsTunnelsApartForOneSession(t *testing.T) {
+	g := newTestGORM(t)
+	ctx := context.Background()
+	mine := event("s1", "", protocol.TrafficLegBoth, base, 10, 0)
+	mine.Path = PathP2P
+	theirs := mine
+	theirs.TunnelID, theirs.OwnerID, theirs.BytesUp = "tun-other", "owner-x", 1<<40
+	for _, batch := range [][]Event{{mine, theirs}, {theirs, mine}} {
+		if err := g.Write(ctx, batch); err != nil {
+			t.Fatal(err)
+		}
+	}
+	rows, err := g.Query(ctx, Query{From: base.Add(-time.Hour), To: base.Add(time.Hour), OwnerID: "owner-a"})
+	if err != nil || len(rows) != 1 || rows[0].BytesUp != 20 {
+		t.Fatalf("owner-a's row took another reporter's bytes: %+v, %v", rows, err)
+	}
+}
+
+// A counter stops at its largest value instead of failing the write, which would hold
+// every later batch, billed events included, behind it.
+func TestGORMCountersDoNotOverflow(t *testing.T) {
+	g := newTestGORM(t)
+	ctx := context.Background()
+	huge := event("s1", "", protocol.TrafficLegBoth, base, 1<<62, 0)
+	huge.Path = PathP2P
+	for range 3 {
+		if err := g.Write(ctx, []Event{huge}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var row model.TrafficMinute
+	if err := g.db.First(&row).Error; err != nil || row.BytesUp != 1<<63-1 || row.BytesDown != 0 {
+		t.Fatalf("got %+v, %v; want bytes up held at the largest value", row, err)
+	}
+}

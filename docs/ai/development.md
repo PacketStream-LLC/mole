@@ -6,7 +6,7 @@
 
 ```sh
 scripts/test go      # build, vet, gofmt, race tests
-scripts/test web     # regenerate API types, typecheck, build
+scripts/test web     # regenerate API types, typecheck, build, unit tests
 scripts/test ui      # the embedded-UI build (-tags embedui)
 scripts/test db      # migrations against Postgres and MariaDB
 scripts/test e2e http   # the containerized topologies

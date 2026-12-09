@@ -5,10 +5,12 @@ package cli
 // password deployment and an OIDC one.
 
 import (
+	"bufio"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -270,6 +272,9 @@ func readLoginPassword(flagValue string) (string, error) {
 	if env := os.Getenv("MOLE_PASSWORD"); env != "" {
 		return env, nil
 	}
+	if loginAsker != nil {
+		return loginAsker.ask(askMessage{Ask: "password", Label: "Password", Secret: true})
+	}
 	if !term.IsTerminal(int(os.Stdin.Fd())) {
 		return "", fmt.Errorf("no password supplied: use --password, MOLE_PASSWORD, or run interactively")
 	}
@@ -288,6 +293,9 @@ func readUsername(flagValue string) (string, error) {
 	}
 	if env := os.Getenv("MOLE_USERNAME"); env != "" {
 		return env, nil
+	}
+	if loginAsker != nil {
+		return loginAsker.ask(askMessage{Ask: "username", Label: "Username"})
 	}
 	if !term.IsTerminal(int(os.Stdin.Fd())) {
 		return "", fmt.Errorf("no username supplied: use --username or MOLE_USERNAME")
@@ -334,6 +342,36 @@ var loginInputFlags []loginInputFlag
 // returns from the issuer. Nil keeps the plain message.
 var loginCallbackPage func(oidc.CallbackResult) []byte
 
+// asker asks the program driving `mole login --ask-json` what a terminal would be asked.
+type asker struct {
+	in  *bufio.Reader
+	out io.Writer
+}
+
+// askMessage is one question: Ask names it (username, password, or a sign-in input),
+// and Choices, when the tower lists them, are the only answers it takes.
+type askMessage struct {
+	Ask         string                     `json:"ask"`
+	Label       string                     `json:"label"`
+	Description string                     `json:"description,omitempty"`
+	Secret      bool                       `json:"secret,omitempty"`
+	Choices     []protocol.AuthInputChoice `json:"choices,omitempty"`
+}
+
+// loginAsker is set for the one `mole login --ask-json` this process runs.
+var loginAsker *asker
+
+func (a *asker) ask(m askMessage) (string, error) {
+	if err := json.NewEncoder(a.out).Encode(m); err != nil {
+		return "", err
+	}
+	line, err := a.in.ReadString('\n')
+	if err != nil && line == "" {
+		return "", fmt.Errorf("sign-in cancelled; nothing was stored")
+	}
+	return strings.TrimRight(line, "\r\n"), nil
+}
+
 func withInputFlags(inputs []string, flags []loginInputFlag, values []string) []string {
 	for i, f := range flags {
 		if values[i] != "" {
@@ -350,6 +388,7 @@ func newLoginCmd() *cobra.Command {
 		username    string
 		password    string
 		device      bool
+		askJSON     bool
 		inputs      []string
 		inputFlags  = loginInputFlags
 		inputValues = make([]string, len(inputFlags))
@@ -363,6 +402,9 @@ func newLoginCmd() *cobra.Command {
 		RunE: func(cmd *cobra.Command, args []string) error {
 			ctx, cancel := signalContext()
 			defer cancel()
+			if askJSON {
+				loginAsker = &asker{in: bufio.NewReader(cmd.InOrStdin()), out: cmd.OutOrStdout()}
+			}
 
 			url, err := resolveTowerURL(cfgPath, towerURL)
 			if err != nil {
@@ -426,6 +468,9 @@ func newLoginCmd() *cobra.Command {
 	cmd.Flags().StringVar(&username, "username", "", "username (prompts when omitted)")
 	cmd.Flags().StringVar(&password, "password", "", "password (prompts when omitted; prefer the prompt)")
 	cmd.Flags().BoolVar(&device, "device", false, "use the device authorization flow (for headless hosts)")
+	cmd.Flags().BoolVar(&askJSON, "ask-json", false,
+		"for a program driving sign-in, such as the Mac app: what a terminal would be asked is written "+
+			"to stdout as one JSON object per line, and answered by one line on stdin")
 	cmd.Flags().StringArrayVar(&inputs, "input", nil,
 		"answer an input the tower asks for at sign-in, as NAME=VALUE where NAME is the input's name "+
 			"or header (repeatable; e.g. --input project=ID). Inputs not given are offered on a terminal")
@@ -511,7 +556,7 @@ func inputLabel(in protocol.AuthRequestInput) string {
 // otherwise asked on a terminal. rest carries the new credential, for inputs whose
 // values the tower can list.
 func collectRequestInputs(ctx context.Context, rest *towerclient.REST, advertised []protocol.AuthRequestInput, given map[string]string) (map[string]string, error) {
-	interactive := term.IsTerminal(int(os.Stdin.Fd()))
+	interactive := loginAsker != nil || term.IsTerminal(int(os.Stdin.Fd()))
 	headers := map[string]string{}
 	for _, in := range advertised {
 		value, ok := given[in.Header]
@@ -545,6 +590,9 @@ func askRequestInput(ctx context.Context, rest *towerclient.REST, in protocol.Au
 			fmt.Fprintf(os.Stderr, "warning: could not list the choices for %s: %v\n", inputLabel(in), err)
 		}
 		choices = resp.Choices
+	}
+	if loginAsker != nil {
+		return loginAsker.ask(askMessage{Ask: inputName(in), Label: inputLabel(in), Description: in.Description, Choices: choices})
 	}
 	var value string
 	err := requestInputForm(in, choices, &value).
@@ -740,6 +788,15 @@ func newWhoAmICmd() *cobra.Command {
 			fmt.Fprintf(out, "provider: %s\n", info.Provider)
 			if info.UserID != "" {
 				fmt.Fprintf(out, "user:     %s\n", info.UserID)
+			}
+			// Who that is to a person, when the provider knows.
+			if p := info.Profile; p != nil {
+				if p.DisplayName != "" {
+					fmt.Fprintf(out, "name:     %s\n", p.DisplayName)
+				}
+				if p.Username != "" {
+					fmt.Fprintf(out, "username: %s\n", p.Username)
+				}
 			}
 			if info.OwnerID != "" {
 				fmt.Fprintf(out, "owner:    %s\n", info.OwnerID)

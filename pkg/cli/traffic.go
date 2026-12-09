@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"encoding/json"
 	"fmt"
 	"net/url"
 	"strings"
@@ -24,19 +25,25 @@ func newTrafficCmd() *cobra.Command {
 		srcIP    string
 		dstIP    string
 		leg      string
+		kind     string
+		asJSON   bool
 	)
 	cmd := &cobra.Command{
 		Use:   "traffic",
-		Short: "Show relayed traffic for the tunnels you export and consume",
-		Long: "Sum the bytes servers relayed for tunnels the caller can see: those its owner " +
+		Short: "Show traffic for the tunnels you export and consume",
+		Long: "Sum the bytes that crossed tunnels the caller can see: those its owner " +
 			"exports, and sessions its owner consumed. An admin token sees every owner.\n\n" +
-			"Only the relayed path is counted. A peer-to-peer session never crosses a " +
-			"server, so it has no traffic here.\n\n" +
+			"Relayed traffic is counted by the servers that carried it. A peer-to-peer " +
+			"session crosses no server, so its traffic is what the exporting client told the " +
+			"tower, unless that client runs with --disable-traffic-report. --type picks one " +
+			"or the other; the default shows both together.\n\n" +
 			"UP is consumer to exporter, DOWN exporter to consumer.",
 		Args: cobra.NoArgs,
 		Example: "  mole traffic --by tunnel\n" +
 			"  mole traffic --tunnel web --since 168h --step 24h\n" +
 			"  mole traffic --by session --since 1h\n" +
+			"  mole traffic --by type,tunnel\n" +
+			"  mole traffic --type relayed --since 720h\n" +
 			"  mole traffic --by src_ip,tunnel --since 1h\n" +
 			"  mole traffic --by deny_reason,src_ip",
 	}
@@ -44,7 +51,7 @@ func newTrafficCmd() *cobra.Command {
 	cmd.Flags().DurationVar(&since, "since", 24*time.Hour, "how far back to look")
 	cmd.Flags().StringVar(&until, "until", "", "end of the range, RFC 3339 (default now)")
 	cmd.Flags().StringVar(&step, "step", "", "bucket the range in steps of this width, e.g. 1h; whole minutes")
-	cmd.Flags().StringSliceVar(&by, "by", nil, "group by: tunnel, consumer, server, owner, session, leg, src_ip, dst_ip, protocol, deny_reason (repeatable)")
+	cmd.Flags().StringSliceVar(&by, "by", nil, "group by: tunnel, consumer, server, owner, session, leg, type, src_ip, dst_ip, protocol, deny_reason (repeatable)")
 	cmd.Flags().StringVar(&tunnel, "tunnel", "", "only this tunnel, by name or id")
 	cmd.Flags().StringVar(&consumer, "consumer", "", "only sessions consumed by this client or server id")
 	cmd.Flags().StringVar(&server, "server", "", "only traffic relayed by this server id")
@@ -54,6 +61,10 @@ func newTrafficCmd() *cobra.Command {
 	cmd.Flags().StringVar(&leg, "leg", "consumer",
 		"client segment to count: \"consumer\" or \"exporter\" counts each session once; "+
 			"\"all\" counts what every server carried, so a meshed session counts twice")
+	cmd.Flags().StringVar(&kind, "type", "combined",
+		"which traffic to count: \"relayed\" is what servers carried, \"p2p\" is what "+
+			"exporting clients say they served peer to peer, \"combined\" is both")
+	cmd.Flags().BoolVar(&asJSON, "json", false, "print the tower's answer as JSON")
 	cmd.RunE = func(cmd *cobra.Command, args []string) error {
 		cfg, err := resolve()
 		if err != nil {
@@ -72,6 +83,7 @@ func newTrafficCmd() *cobra.Command {
 		params.Set("from", end.Add(-since).Format(time.RFC3339))
 		params.Set("to", end.Format(time.RFC3339))
 		params.Set("leg", leg)
+		params.Set("type", kind)
 		if step != "" {
 			params.Set("step", step)
 		}
@@ -97,6 +109,14 @@ func newTrafficCmd() *cobra.Command {
 		if err != nil {
 			return err
 		}
+		// A tower from before peer-to-peer was counted ignores the type and answers with
+		// relayed traffic, which must not be shown as anything else.
+		if resp.Type == "" && kind == "p2p" {
+			return fmt.Errorf("this tower does not count peer-to-peer traffic")
+		}
+		if asJSON {
+			return json.NewEncoder(cmd.OutOrStdout()).Encode(resp)
+		}
 		printTraffic(cmd, resp)
 		return nil
 	}
@@ -106,7 +126,7 @@ func newTrafficCmd() *cobra.Command {
 func printTraffic(cmd *cobra.Command, resp protocol.TrafficResponse) {
 	out := cmd.OutOrStdout()
 	if len(resp.Rows) == 0 {
-		fmt.Fprintf(out, "no relayed traffic between %s and %s\n", resp.From, resp.To)
+		fmt.Fprintf(out, "no traffic between %s and %s\n", resp.From, resp.To)
 		return
 	}
 	tw := tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)
@@ -159,6 +179,8 @@ func trafficDim(r protocol.TrafficRow, dim string) string {
 		return r.SessionID
 	case "leg":
 		return r.Leg
+	case "type":
+		return r.Type
 	case "src_ip":
 		return r.SrcIP
 	case "dst_ip":

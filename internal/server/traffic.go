@@ -1,28 +1,19 @@
 package server
 
 import (
-	"context"
 	"io"
 	"net"
 	"net/netip"
 	"sync"
 	"sync/atomic"
-	"time"
 
-	"github.com/PacketStream-LLC/mole/internal/logs"
 	"github.com/PacketStream-LLC/mole/internal/protocol"
 )
 
 // Relayed traffic accounting. Each bridged stream has a meter the copy loops add to. A
-// collector reports each meter's delta to the tower on a timer. A closed meter stays
+// collector (agent.TrafficReporter) reports each meter's delta to the tower on a timer. A closed meter stays
 // registered until its final delta is taken, and counters are cumulative, so a short
 // stream or a failed report loses no bytes.
-
-// maxPendingTrafficReports is how many unacknowledged reports are kept while the tower
-// is unreachable, an hour at the default interval. Past that the oldest are dropped.
-const maxPendingTrafficReports = 240
-
-const trafficReportTimeout = 10 * time.Second
 
 // streamOrigin is where a consumer's stream came from and arrived, as the server it
 // dialed saw the connection. It is zero on the exporter's segment.
@@ -192,80 +183,4 @@ func (mw meteredWriter) Write(p []byte) (int, error) {
 		mw.n.Add(uint64(n))
 	}
 	return n, err
-}
-
-// trafficReporter sends collected traffic to the tower and keeps what the tower has not
-// acknowledged.
-type trafficReporter struct {
-	meter *trafficMeter
-	send  func(context.Context, protocol.TrafficReportPayload) error
-
-	// mu serializes flushes: a timed one and the final one at drain must not interleave
-	// their sequence numbers.
-	mu          sync.Mutex
-	pending     []protocol.TrafficReportPayload
-	seq         uint64
-	windowStart time.Time
-}
-
-func newTrafficReporter(meter *trafficMeter, send func(context.Context, protocol.TrafficReportPayload) error) *trafficReporter {
-	now := time.Now().UTC()
-	return &trafficReporter{
-		meter: meter,
-		send:  send,
-		// Start from the clock, so the tower does not mistake a restarted server's reports for
-		// ones it has already taken.
-		seq:         uint64(now.UnixNano()),
-		windowStart: now,
-	}
-}
-
-// flush sends the window that ended plus anything unacknowledged, oldest first. It
-// stops at the first failure so the tower never sees sequence numbers go backwards.
-func (r *trafficReporter) flush(ctx context.Context) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-
-	now := time.Now().UTC()
-	if records := r.meter.collect(); len(records) > 0 {
-		r.seq++
-		r.pending = append(r.pending, protocol.TrafficReportPayload{
-			Seq:         r.seq,
-			WindowStart: r.windowStart,
-			WindowEnd:   now,
-			Records:     records,
-		})
-	}
-	r.windowStart = now
-
-	if over := len(r.pending) - maxPendingTrafficReports; over > 0 {
-		logs.Warnf("traffic: the tower has not acknowledged %d reports; dropping the oldest %d",
-			len(r.pending), over)
-		r.pending = append(r.pending[:0], r.pending[over:]...)
-	}
-
-	for len(r.pending) > 0 {
-		sendCtx, cancel := context.WithTimeout(ctx, trafficReportTimeout)
-		err := r.send(sendCtx, r.pending[0])
-		cancel()
-		if err != nil {
-			logs.Debugf("traffic: report %d not delivered, keeping it for the next attempt: %v",
-				r.pending[0].Seq, err)
-			return
-		}
-		r.pending = r.pending[1:]
-	}
-}
-
-func (r *trafficReporter) run(ctx context.Context, interval time.Duration) {
-	ticker := time.NewTicker(interval)
-	defer ticker.Stop()
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case <-ticker.C:
-			r.flush(ctx)
-		}
-	}
 }

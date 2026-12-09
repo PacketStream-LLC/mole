@@ -2,10 +2,12 @@ package cli
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"io"
 	"net"
 	"os"
+	"time"
 
 	"github.com/PacketStream-LLC/mole/internal/client"
 	"github.com/PacketStream-LLC/mole/internal/exportdir"
@@ -40,8 +42,9 @@ func newClientCmd() *cobra.Command {
 // tunnels.
 func newDaemonCmd() *cobra.Command {
 	var (
-		cfgPath string
-		flags   config.ClientConfig
+		cfgPath   string
+		flags     config.ClientConfig
+		statsJSON bool
 	)
 	cmd := &cobra.Command{
 		Use:     "daemon",
@@ -72,6 +75,7 @@ func newDaemonCmd() *cobra.Command {
 			overrideString(cmd, "token", flags.Token, &cfg.Token)
 			overrideString(cmd, "name", flags.Name, &cfg.Name)
 			overrideBool(cmd, "disable-webrtc", flags.DisableWebRTC, &cfg.DisableWebRTC)
+			overrideBool(cmd, "disable-traffic-report", flags.DisableTrafficReport, &cfg.DisableTrafficReport)
 			overrideStrings(cmd, "ice-server", flags.ICEServers, &cfg.ICEServers)
 			overrideBool(cmd, "auto-export", flags.AutoExport, &cfg.AutoExport)
 			overrideString(cmd, "export-dir", flags.ExportDir, &cfg.ExportDir)
@@ -94,9 +98,15 @@ func newDaemonCmd() *cobra.Command {
 			} else {
 				fmt.Printf("not exporting reachable tunnels (pass --export-dir to expose them locally)\n")
 			}
+			if statsJSON {
+				go printStats(ctx, c, cmd.OutOrStdout())
+			}
 			return c.Run(ctx)
 		},
 	}
+	cmd.Flags().BoolVar(&statsJSON, "stats-json", false, "print what this client served, relayed and peer-to-peer, "+
+		"to stdout as a JSON line whenever it changes; for a program that shows it")
+	cmd.AddCommand(newDaemonInstallCmd(), newDaemonUninstallCmd())
 	cmd.Flags().StringVar(&cfgPath, "config", "", config.ConfigPathHelp(config.ClientConfigFile))
 	cmd.Flags().StringVar(&flags.TowerURL, "tower", "", "tower base URL")
 	cmd.Flags().StringVar(&flags.Token, "token", "", "authentication token")
@@ -108,6 +118,9 @@ func newDaemonCmd() *cobra.Command {
 		"turn off the peer-to-peer path for \"direct\" tunnels. It is on by default: it "+
 			"binds no port, both peers dial out, and a session that cannot negotiate one "+
 			"falls back to a server anyway")
+	cmd.Flags().BoolVar(&flags.DisableTrafficReport, "disable-traffic-report", false,
+		"do not tell the tower how much this client served peer to peer. It is reported by "+
+			"default, so `mole traffic` and the console can show it; it is never billed")
 	cmd.Flags().StringSliceVar(&flags.ICEServers, "ice-server", nil,
 		"STUN/TURN URL for the peer-to-peer path (repeatable); TURN takes turn:user:pass@host:port")
 	// Reaching other tunnels from this machine. The daemon holds the socket open,
@@ -177,20 +190,46 @@ func connect(ctx context.Context, cfg config.ClientConfig) (*molesdk.Client, err
 	})
 }
 
+// printStats writes the client's counters as one JSON line each time they have changed.
+func printStats(ctx context.Context, c *client.Client, out io.Writer) {
+	tick := time.NewTicker(2 * time.Second)
+	defer tick.Stop()
+	var last client.Stats
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-tick.C:
+			if now := c.Stats(); now != last {
+				last = now
+				_ = json.NewEncoder(out).Encode(map[string]client.Stats{"stats": now})
+			}
+		}
+	}
+}
+
 func newClientListCmd() *cobra.Command {
-	var query string
+	var (
+		query  string
+		asJSON bool
+	)
 	cmd := &cobra.Command{
 		Use:   "list",
 		Short: "List tunnels the client is allowed to access",
 	}
 	resolve := clientFlags(cmd)
 	cmd.Flags().StringVar(&query, "q", "", "optional name filter")
+	cmd.Flags().BoolVar(&asJSON, "json", false, "print the tunnels as JSON, with the client each is on")
 	cmd.RunE = func(cmd *cobra.Command, args []string) error {
 		cfg, err := resolve()
 		if err != nil {
 			return err
 		}
 		ctx := context.Background()
+		if asJSON {
+			// Over REST: something polling this must not register a client each time.
+			return writeTunnelsJSON(ctx, cmd.OutOrStdout(), tunnelREST(cmd, cfg), cfg, query, "", false)
+		}
 		c, err := connect(ctx, cfg)
 		if err != nil {
 			return err

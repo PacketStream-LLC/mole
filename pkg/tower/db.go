@@ -9,6 +9,10 @@ import (
 	"gorm.io/gorm"
 )
 
+// oldTrafficMinuteKey is the unique index traffic_minutes had before the tunnel joined
+// its key.
+const oldTrafficMinuteKey = "idx_traffic_minute_key"
+
 // The engine comes from the DSN: a bare path is SQLite, and postgres:// or mysql://
 // selects a server engine. See internal/database.
 func openDB(dsn string) (*gorm.DB, error) {
@@ -21,6 +25,13 @@ func openDB(dsn string) (*gorm.DB, error) {
 	}
 	if err := db.AutoMigrate(model.AllModels()...); err != nil {
 		return nil, fmt.Errorf("migrate database: %w", err)
+	}
+	// The key of a traffic row gained the tunnel under a new index name; the old unique
+	// index would still refuse a second tunnel's row for the same session.
+	if db.Migrator().HasIndex(&model.TrafficMinute{}, oldTrafficMinuteKey) {
+		if err := db.Migrator().DropIndex(&model.TrafficMinute{}, oldTrafficMinuteKey); err != nil {
+			return nil, fmt.Errorf("migrate database: %w", err)
+		}
 	}
 	return db, nil
 }

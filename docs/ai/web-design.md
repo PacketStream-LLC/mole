@@ -28,6 +28,13 @@ which hop to look at.
   when a row's cause is not this client. An ephemeral client explains that it cannot export
   instead of showing an empty table. A client missing from the list may be deleted, expired
   or someone else's, and the page says so.
+- **Traffic** (`web/src/components/Traffic.tsx`) is one card on the overview, a client and
+  a tunnel: the last 24 hours by the hour. It asks once, grouped by `type`, and switches
+  between combined, relayed and peer-to-peer in the browser, so the relayed (billed)
+  figure is never a sum that includes what clients report. Relayed bars are solid and
+  peer-to-peer hatched. The sentence under the chart says which figures are billed and
+  which are a client's claim. A tower that names no `type` gets no switch. There is no
+  chart library: the bars are flex boxes.
 - **Writes are dialogs.** A two-choice field is a toggle group. A choice already made by
   where the dialog was opened from is stated, not asked. Editing opens at once with
   skeletons.

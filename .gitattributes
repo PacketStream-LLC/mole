@@ -1,0 +1,4 @@
+# The tower fills its address into the install scripts by matching whole lines, and sh
+# cannot read CRLF: both stay LF wherever they are checked out.
+*.sh text eol=lf
+*.ps1 text eol=lf

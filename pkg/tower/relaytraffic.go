@@ -1,9 +1,11 @@
 package tower
 
-// Relayed-traffic statistics. Servers report byte counts per session (see
-// internal/server/traffic.go). Who a session belongs to comes from the tower's own
-// record of what it brokered, checked against the reporting server's place in that
-// session's path.
+// Traffic statistics. Servers report byte counts per relayed session (see
+// internal/server/traffic.go) and exporting clients per peer-to-peer session (see
+// internal/client/traffic.go). Who a session belongs to comes from the tower's own
+// record of what it brokered, checked against the reporter's place in that session's
+// path. A client's numbers are its own claim: nothing checks them, so they are stored
+// apart from relayed traffic and must never be billed.
 
 import (
 	"context"
@@ -36,8 +38,8 @@ type relayedSession struct {
 	exporterClientID string
 	consumerID       string
 	consumerRole     protocol.Role
-	// entryServerID is the server the consumer was sent to; peerServerID, when set,
-	// is the server the session was forwarded on to.
+	// entryServerID is the server the consumer was sent to, or empty for a peer-to-peer
+	// session; peerServerID, when set, is the server the session was forwarded on to.
 	entryServerID string
 	peerServerID  string
 
@@ -254,7 +256,12 @@ func (s *Server) handleTrafficReport(ctx context.Context, conn *rpcConn, env pro
 		return
 	}
 
-	events := s.attributeTraffic(ctx, conn.id, report)
+	var events []traffic.Event
+	if conn.role == protocol.RoleServer {
+		events = s.attributeTraffic(ctx, conn.id, report)
+	} else {
+		events = s.attributeP2PTraffic(ctx, conn.id, report)
+	}
 	if !t.pipe.Offer(events) {
 		s.sendError(conn, env.ID, "the tower is not keeping up with traffic reports; resend later")
 		return
@@ -263,14 +270,102 @@ func (s *Server) handleTrafficReport(ctx context.Context, conn *rpcConn, env pro
 	ack()
 }
 
-func (s *Server) attributeTraffic(ctx context.Context, serverID string, report protocol.TrafficReportPayload) []traffic.Event {
-	start, end := report.WindowStart, report.WindowEnd
+// reportWindow returns a report's window, replaced by the tower's clock when the
+// reporter's is skewed, because every query is judged by the tower's clock.
+func reportWindow(report protocol.TrafficReportPayload) (start, end time.Time) {
+	start, end = report.WindowStart, report.WindowEnd
 	if now := time.Now(); end.After(now.Add(maxReportSkew)) || end.Before(start) {
-		// Every query is judged by the tower's clock, so a window from a skewed server
-		// clock is replaced.
-		end = now
-		start = now
+		return now, now
 	}
+	return start, end
+}
+
+// maxP2PReportBytes is the most a client may claim for one session and direction in
+// one report. No link carries a tebibyte in a report interval, and a larger count
+// could not be stored: the write would fail and hold up everyone's traffic behind it.
+const maxP2PReportBytes = 1 << 40
+
+// storableSessionID reports whether a client's word for a session id fits the stored
+// column on every database: a tower-issued id always does.
+func storableSessionID(id string) bool {
+	if id == "" || len(id) > 64 {
+		return false
+	}
+	for _, c := range []byte(id) {
+		if c != '-' && c != '_' && (c < '0' || c > '9') && (c < 'a' || c > 'z') && (c < 'A' || c > 'Z') {
+			return false
+		}
+	}
+	return true
+}
+
+// attributeP2PTraffic turns an exporting client's report of what it served peer to peer
+// into events. The client is trusted for nothing but its own byte counts: a record is
+// kept only for a tunnel that client exports, so it cannot write another owner's rows,
+// and the consumer comes from the tower's record of the session. A count is refused
+// only when storing it could fail.
+func (s *Server) attributeP2PTraffic(ctx context.Context, clientID string, report protocol.TrafficReportPayload) []traffic.Event {
+	start, end := reportWindow(report)
+	ownerID := s.clientOwner(ctx, clientID)
+	exports := map[string]bool{}
+	events := make([]traffic.Event, 0, len(report.Records))
+	for _, rec := range report.Records {
+		if rec.BytesUp > maxP2PReportBytes || rec.BytesDown > maxP2PReportBytes || !storableSessionID(rec.SessionID) {
+			logs.Warnf("traffic: client %s reported peer-to-peer traffic that cannot be stored (%d bytes up, %d down); ignoring it",
+				clientID, rec.BytesUp, rec.BytesDown)
+			continue
+		}
+		mine, ok := exports[rec.TunnelID]
+		if !ok {
+			var n int64
+			s.db.WithContext(ctx).Model(&model.Tunnel{}).
+				Where("id = ? AND client_id = ?", rec.TunnelID, clientID).Count(&n)
+			mine = n > 0
+			exports[rec.TunnelID] = mine
+		}
+		if !mine {
+			logs.Warnf("traffic: client %s reported peer-to-peer traffic for tunnel %s, which it does not export; ignoring it",
+				clientID, rec.TunnelID)
+			continue
+		}
+		ev := traffic.Event{
+			SessionID: rec.SessionID,
+			TunnelID:  rec.TunnelID,
+			// Both ends of the session in one record, like a server carrying it end to end,
+			// so every leg filter counts it once.
+			Leg:              protocol.TrafficLegBoth,
+			Path:             traffic.PathP2P,
+			ExporterClientID: clientID,
+			OwnerID:          ownerID,
+			BytesUp:          rec.BytesUp,
+			BytesDown:        rec.BytesDown,
+			StreamsOpened:    rec.StreamsOpened,
+			StreamsClosed:    rec.StreamsClosed,
+			WindowStart:      start,
+			WindowEnd:        end,
+		}
+		if rs, ok := s.traffic.ledger.get(rec.SessionID); ok {
+			if rs.entryServerID != "" || rs.tunnelID != rec.TunnelID || rs.exporterClientID != clientID {
+				logs.Warnf("traffic: client %s reported session %s as peer-to-peer, which the tower did not broker to it that way; ignoring it",
+					clientID, rec.SessionID)
+				continue
+			}
+			if !rs.resolved {
+				rs.consumerOwnerID = s.agentOwner(ctx, rs.consumerRole, rs.consumerID)
+				s.traffic.ledger.setOwners(rec.SessionID, ownerID, rs.consumerOwnerID)
+			}
+			ev.ConsumerID = rs.consumerID
+			ev.ConsumerRole = string(rs.consumerRole)
+			ev.ConsumerOwnerID = rs.consumerOwnerID
+			ev.Attributed = true
+		}
+		events = append(events, ev)
+	}
+	return events
+}
+
+func (s *Server) attributeTraffic(ctx context.Context, serverID string, report protocol.TrafficReportPayload) []traffic.Event {
+	start, end := reportWindow(report)
 
 	// Sessions the tower no longer remembers are attributed by tunnel, looked up once
 	// per report.
@@ -282,6 +377,7 @@ func (s *Server) attributeTraffic(ctx context.Context, serverID string, report p
 			SessionID:     rec.SessionID,
 			TunnelID:      rec.TunnelID,
 			Leg:           rec.Leg,
+			Path:          traffic.PathRelayed,
 			BytesUp:       rec.BytesUp,
 			BytesDown:     rec.BytesDown,
 			StreamsOpened: rec.StreamsOpened,
@@ -369,11 +465,13 @@ func (s *Server) registerTrafficRoutes(api huma.API) {
 		OperationID: "query-traffic",
 		Method:      http.MethodGet,
 		Path:        "/v1/traffic",
-		Summary:     "Query relayed traffic the caller can see",
-		Description: "Sums the bytes servers relayed, over a time range, optionally bucketed by step " +
-			"and grouped by tunnel, consumer, server, owner, session or leg. A caller sees traffic " +
+		Summary:     "Query traffic the caller can see",
+		Description: "Sums the bytes that crossed tunnels, over a time range, optionally bucketed by step " +
+			"and grouped by tunnel, consumer, server, owner, session, leg or type. A caller sees traffic " +
 			"of tunnels its owner exports and of sessions its owner consumed; an admin sees all. " +
-			"Peer-to-peer sessions never cross a server and are not counted.",
+			"Relayed traffic is counted by the servers that carried it. Peer-to-peer traffic crosses " +
+			"no server: it is what the exporting client reported, unverified, and a client may be " +
+			"set not to report it. Ask for type=relayed for anything that is billed.",
 		Tags: []string{"management"},
 	}, s.handleQueryTraffic)
 }
@@ -382,7 +480,8 @@ type queryTrafficInput struct {
 	From       string `query:"from" doc:"Start of the range, RFC 3339 (default: 24h before to)"`
 	To         string `query:"to" doc:"End of the range, RFC 3339, exclusive (default: now)"`
 	Step       string `query:"step" doc:"Bucket width, e.g. 1m, 1h, 24h; whole minutes. Empty totals the range"`
-	GroupBy    string `query:"group_by" doc:"Comma-separated: tunnel, consumer, server, owner, session, leg, src_ip, dst_ip, protocol, deny_reason"`
+	GroupBy    string `query:"group_by" doc:"Comma-separated: tunnel, consumer, server, owner, session, leg, type, src_ip, dst_ip, protocol, deny_reason"`
+	Type       string `query:"type" enum:"relayed,p2p,combined" default:"combined" doc:"Which traffic to count. \"relayed\" is what servers carried and the only billed traffic; \"p2p\" is what exporting clients say they served peer to peer; \"combined\" is both"`
 	TunnelID   string `query:"tunnel_id"`
 	ConsumerID string `query:"consumer_id" doc:"The consuming client or server"`
 	ServerID   string `query:"server_id"`
@@ -417,6 +516,8 @@ func (s *Server) handleQueryTraffic(ctx context.Context, in *queryTrafficInput) 
 		if errors.Is(err, context.Canceled) {
 			return nil, err
 		}
+		// A proxy in front may replace a 502's body, so the cause has to be in the log too.
+		logs.Warnf("traffic: query failed: %v", err)
 		return nil, huma.Error502BadGateway("query traffic", err)
 	}
 
@@ -425,6 +526,9 @@ func (s *Server) handleQueryTraffic(ctx context.Context, in *queryTrafficInput) 
 		To:      q.To.Format(time.RFC3339),
 		GroupBy: make([]string, 0, len(q.GroupBy)),
 		Rows:    make([]protocol.TrafficRow, 0, len(rows)),
+	}
+	if out.Type = q.Path; out.Type == "" {
+		out.Type = "combined"
 	}
 	if q.Step > 0 {
 		out.Step = q.Step.String()
@@ -440,6 +544,7 @@ func (s *Server) handleQueryTraffic(ctx context.Context, in *queryTrafficInput) 
 			OwnerID:       r.OwnerID,
 			SessionID:     r.SessionID,
 			Leg:           r.Leg,
+			Type:          r.Type,
 			SrcIP:         r.SrcIP,
 			DstIP:         r.DstIP,
 			Protocol:      r.Protocol,
@@ -511,6 +616,13 @@ func buildTrafficQuery(in *queryTrafficInput, now time.Time) (traffic.Query, err
 	case "all":
 	default:
 		return q, fmt.Errorf("leg must be consumer, exporter or all")
+	}
+	switch in.Type {
+	case "", "combined":
+	case traffic.PathRelayed, traffic.PathP2P:
+		q.Path = in.Type
+	default:
+		return q, fmt.Errorf("type must be relayed, p2p or combined")
 	}
 	return q, nil
 }

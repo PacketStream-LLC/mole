@@ -3,6 +3,7 @@ package traffic
 import (
 	"context"
 	"fmt"
+	"math"
 	"strconv"
 	"strings"
 	"time"
@@ -46,6 +47,7 @@ type minuteKey struct {
 	sessionID string
 	serverID  string
 	leg       string
+	tunnelID  string
 }
 
 // Write folds the batch into per-minute rows and adds them to what is stored, in one
@@ -60,6 +62,7 @@ func (g *GORM) Write(ctx context.Context, events []Event) error {
 			sessionID: e.SessionID,
 			serverID:  e.ServerID,
 			leg:       string(e.Leg),
+			tunnelID:  e.TunnelID,
 		}
 		row, ok := rows[key]
 		if !ok {
@@ -68,6 +71,7 @@ func (g *GORM) Write(ctx context.Context, events []Event) error {
 				SessionID:        key.sessionID,
 				ServerID:         key.serverID,
 				Leg:              key.leg,
+				Path:             e.Path,
 				TunnelID:         e.TunnelID,
 				ExporterClientID: e.ExporterClientID,
 				OwnerID:          e.OwnerID,
@@ -98,7 +102,7 @@ func (g *GORM) Write(ctx context.Context, events []Event) error {
 	}
 
 	return g.db.WithContext(ctx).Clauses(clause.OnConflict{
-		Columns: []clause.Column{{Name: "bucket"}, {Name: "session_id"}, {Name: "server_id"}, {Name: "leg"}},
+		Columns: []clause.Column{{Name: "bucket"}, {Name: "session_id"}, {Name: "server_id"}, {Name: "leg"}, {Name: "tunnel_id"}},
 		DoUpdates: clause.Assignments(map[string]any{
 			"bytes_up":       g.accumulate("bytes_up"),
 			"bytes_down":     g.accumulate("bytes_down"),
@@ -112,11 +116,17 @@ func (g *GORM) Write(ctx context.Context, events []Event) error {
 
 // accumulate is the upsert expression adding the incoming value of col to the stored
 // one. MySQL names the incoming row with VALUES(); SQLite and PostgreSQL with excluded.
+//
+// The sum stops at the largest signed 64-bit value instead of overflowing: an overflow
+// fails the whole batch on every retry, and a client's peer-to-peer claims share
+// batches with the servers' billed events.
 func (g *GORM) accumulate(col string) clause.Expr {
+	stored, incoming := "traffic_minutes."+col, "excluded."+col
 	if g.db.Dialector.Name() == "mysql" {
-		return gorm.Expr(fmt.Sprintf("%s + VALUES(%s)", col, col))
+		stored, incoming = col, "VALUES("+col+")"
 	}
-	return gorm.Expr(fmt.Sprintf("traffic_minutes.%s + excluded.%s", col, col))
+	return gorm.Expr(fmt.Sprintf("CASE WHEN %[1]s > %[3]d - %[2]s THEN %[3]d ELSE %[1]s + %[2]s END",
+		stored, incoming, int64(math.MaxInt64)))
 }
 
 // latestNonEmpty is the upsert expression keeping the incoming value of col unless it
@@ -219,6 +229,9 @@ func applyFilters(tx *gorm.DB, q Query) *gorm.DB {
 	}
 	if len(q.Legs) > 0 {
 		tx = tx.Where("leg IN ?", q.Legs)
+	}
+	if q.Path != "" {
+		tx = tx.Where("path = ?", q.Path)
 	}
 	if q.Scope != nil {
 		if len(q.Scope) == 0 {

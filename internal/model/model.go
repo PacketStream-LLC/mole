@@ -71,7 +71,7 @@ type Server struct {
 }
 
 // TrafficMinute is the relayed traffic one server carried for one session and leg in
-// one minute. Rows are keyed by (bucket, session, server, leg) and every report for the
+// one minute, or the peer-to-peer traffic an exporting client reported for one session. Rows are keyed by (bucket, session, server, leg, tunnel) and every report for the
 // same key adds to the row.
 //
 // The bucket is Unix seconds at the start of the minute, so grouping into wider steps
@@ -80,11 +80,16 @@ type Server struct {
 // reattribute its history.
 type TrafficMinute struct {
 	ID        uint64 `gorm:"primaryKey;autoIncrement"`
-	Bucket    int64  `gorm:"not null;uniqueIndex:idx_traffic_minute_key,priority:1;index:idx_traffic_owner_bucket,priority:2;index:idx_traffic_tunnel_bucket,priority:2;index:idx_traffic_consumer_owner_bucket,priority:2"`
-	SessionID string `gorm:"not null;size:64;uniqueIndex:idx_traffic_minute_key,priority:2"`
-	ServerID  string `gorm:"not null;size:64;uniqueIndex:idx_traffic_minute_key,priority:3"`
-	Leg       string `gorm:"not null;size:16;uniqueIndex:idx_traffic_minute_key,priority:4"`
-	TunnelID  string `gorm:"size:64;index:idx_traffic_tunnel_bucket,priority:1"`
+	Bucket    int64  `gorm:"not null;uniqueIndex:idx_traffic_minute_row,priority:1;index:idx_traffic_owner_bucket,priority:2;index:idx_traffic_tunnel_bucket,priority:2;index:idx_traffic_consumer_owner_bucket,priority:2"`
+	SessionID string `gorm:"not null;size:64;uniqueIndex:idx_traffic_minute_row,priority:2"`
+	ServerID  string `gorm:"not null;size:64;uniqueIndex:idx_traffic_minute_row,priority:3"`
+	Leg       string `gorm:"not null;size:16;uniqueIndex:idx_traffic_minute_row,priority:4"`
+	// Path is "relayed" or "p2p". The default is what migrates rows from before
+	// peer-to-peer was counted. It is not in the key: a p2p row has no ServerID.
+	Path string `gorm:"not null;size:16;default:relayed"`
+	// TunnelID is in the key because a p2p session id may be only the reporting client's
+	// word, and a client can report only its own tunnels: it cannot reach another's row.
+	TunnelID string `gorm:"size:64;uniqueIndex:idx_traffic_minute_row,priority:5;index:idx_traffic_tunnel_bucket,priority:1"`
 	// ExporterClientID is the client exporting the tunnel; OwnerID is its owner.
 	ExporterClientID string `gorm:"size:64"`
 	OwnerID          string `gorm:"size:191;index:idx_traffic_owner_bucket,priority:1"`

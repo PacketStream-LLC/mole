@@ -61,6 +61,16 @@ type Client struct {
 	// exportInterval overrides the export directory's reconcile interval, for tests.
 	exportInterval time.Duration
 
+	// relayed and direct count what was served through a server and peer to peer.
+	relayed, direct pathCounters
+	// p2pTraffic counts the peer-to-peer part per session, for the report to the tower.
+	// Nil when the report is turned off.
+	p2pTraffic *p2pMeter
+	// trafficInterval overrides how often that report is sent, for tests.
+	trafficInterval time.Duration
+	// trafficRefused is set once the tower turned a report down as an older tower does.
+	trafficRefused atomic.Bool
+
 	// p2p answers peer-to-peer (WebRTC) offers for "direct" tunnels over the signaling
 	// channel. Nil when WebRTC is disabled or could not open; those tunnels then use the
 	// server.
@@ -89,7 +99,7 @@ func New(cfg config.ClientConfig) *Client {
 // NewWithAuthorizer creates an exporting client that authorizes every tower
 // request via the given hook.
 func NewWithAuthorizer(cfg config.ClientConfig, authorize auth.AuthorizeHook) *Client {
-	return &Client{
+	c := &Client{
 		cfg:           cfg,
 		authorize:     authorize,
 		rest:          towerclient.NewREST(cfg.TowerURL, authorize),
@@ -97,6 +107,10 @@ func NewWithAuthorizer(cfg config.ClientConfig, authorize auth.AuthorizeHook) *C
 		tickets:       make(map[string]ticket),
 		exportNudge:   make(chan struct{}, 1),
 	}
+	if !cfg.DisableTrafficReport {
+		c.p2pTraffic = newP2PMeter()
+	}
+	return c
 }
 
 // Run registers the client, connects its RPC channel, attaches to a server and blocks
@@ -130,6 +144,21 @@ func (c *Client) Run(ctx context.Context) error {
 		return err
 	}
 
+	if c.p2pTraffic != nil {
+		reporter := agent.NewTrafficReporter(c.p2pTraffic.collect, c.sendTrafficReport)
+		interval := time.Duration(config.DefaultTrafficReport)
+		if c.trafficInterval > 0 {
+			interval = c.trafficInterval
+		}
+		go reporter.Run(ctx, interval)
+		// The last report goes out while the RPC channel is still open.
+		defer func() {
+			flushCtx, cancel := context.WithTimeout(context.Background(), ephemeralDeleteTimeout)
+			defer cancel()
+			reporter.Flush(flushCtx)
+		}()
+	}
+
 	// Hold a session to a server for the client's whole lifetime. The server opens streams
 	// back down it, which is what makes the tunnels reachable.
 	go c.serveServer(ctx)
@@ -159,6 +188,8 @@ func (c *Client) Run(ctx context.Context) error {
 			}
 			return fmt.Errorf("rpc connection closed: %w", err)
 		}
+		// It may be a newer tower than the one that refused the reports.
+		c.trafficRefused.Store(false)
 		// A restarted tower has lost which server holds this client's session.
 		c.replaceTargets(c.agent.Assignment())
 		if srv := c.attachedServer(); srv != "" {
@@ -394,6 +425,12 @@ func (c *Client) ticketTrustsOrigin(t string) bool {
 	c.ticketMu.Lock()
 	defer c.ticketMu.Unlock()
 	return c.tickets[t].trustOrigin
+}
+
+func (c *Client) ticketSession(t string) string {
+	c.ticketMu.Lock()
+	defer c.ticketMu.Unlock()
+	return c.tickets[t].sessionID
 }
 
 func (c *Client) validateTicket(t, tunnelID string) (string, bool) {

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -140,6 +141,121 @@ func TestBuildTrafficQuery(t *testing.T) {
 	} {
 		if _, err := buildTrafficQuery(&bad, now); err == nil {
 			t.Fatalf("%+v was accepted", bad)
+		}
+	}
+}
+
+// An exporting client's report is kept as peer-to-peer traffic of its own tunnels only,
+// with the consumer taken from what the tower brokered. It cannot write rows for a
+// tunnel it does not export or for a session the tower put through a server, and a
+// server cannot report a peer-to-peer session as relayed.
+func TestClientTrafficReportIsKeptAsPeerToPeer(t *testing.T) {
+	s, sink := newTrafficTestTower(t)
+	if err := s.db.Create(&model.Tunnel{ID: "theirs", ClientID: "consumer", Name: "theirs"}).Error; err != nil {
+		t.Fatal(err)
+	}
+	consumer, _ := newTestConn("consumer", protocol.RoleClient)
+	tunnel := model.Tunnel{ID: "tun", ClientID: "exporter"}
+	s.recordRelayedSession("p2p", consumer, tunnel, "", "")
+	s.recordRelayedSession("relayed", consumer, tunnel, "srv-a", "")
+
+	ctx := context.Background()
+	exporter, wire := newTestConn("exporter", protocol.RoleClient)
+	s.handleTrafficReport(ctx, exporter, report(1,
+		protocol.TrafficRecord{SessionID: "p2p", TunnelID: "tun", BytesUp: 10, BytesDown: 20, StreamsOpened: 1},
+		// Brokered before a tower restart: still this client's tunnel, consumer unknown.
+		protocol.TrafficRecord{SessionID: "forgotten", TunnelID: "tun", BytesUp: 3},
+		protocol.TrafficRecord{SessionID: "p2p", TunnelID: "theirs", BytesUp: 999},
+		protocol.TrafficRecord{SessionID: "relayed", TunnelID: "tun", BytesUp: 999},
+	))
+	srv, _ := newTestConn("srv-a", protocol.RoleServer)
+	s.handleTrafficReport(ctx, srv, report(1,
+		protocol.TrafficRecord{SessionID: "p2p", TunnelID: "tun", Leg: protocol.TrafficLegBoth, BytesUp: 999},
+	))
+	s.traffic.close()
+
+	if envs := wire.envelopes(t); len(envs) != 1 || envs[0].Type != protocol.MsgTrafficReportAck {
+		t.Fatalf("report was not acknowledged: %+v", envs)
+	}
+	if len(sink.events) != 2 {
+		t.Fatalf("got %d events, want the two for the client's own tunnel: %+v", len(sink.events), sink.events)
+	}
+	for _, ev := range sink.events {
+		if ev.Path != traffic.PathP2P || ev.ServerID != "" || ev.Leg != protocol.TrafficLegBoth ||
+			ev.TunnelID != "tun" || ev.ExporterClientID != "exporter" || ev.OwnerID != "owner-exp" {
+			t.Fatalf("event misattributed: %+v", ev)
+		}
+	}
+	known, forgotten := sink.events[0], sink.events[1]
+	if known.BytesUp != 10 || known.BytesDown != 20 || !known.Attributed ||
+		known.ConsumerID != "consumer" || known.ConsumerOwnerID != "owner-con" {
+		t.Fatalf("brokered session misattributed: %+v", known)
+	}
+	if forgotten.BytesUp != 3 || forgotten.Attributed || forgotten.ConsumerID != "" {
+		t.Fatalf("forgotten session misattributed: %+v", forgotten)
+	}
+}
+
+func TestBuildTrafficQueryType(t *testing.T) {
+	now := time.Now().UTC()
+	for in, want := range map[string]string{"": "", "combined": "", "relayed": traffic.PathRelayed, "p2p": traffic.PathP2P} {
+		q, err := buildTrafficQuery(&queryTrafficInput{Type: in}, now)
+		if err != nil || q.Path != want {
+			t.Errorf("type %q gave path %q, %v; want %q", in, q.Path, err, want)
+		}
+	}
+	if _, err := buildTrafficQuery(&queryTrafficInput{Type: "direct"}, now); err == nil {
+		t.Error("an unknown type was accepted")
+	}
+}
+
+// A client's claim that could not be stored is dropped at the door: a failed write is
+// retried forever and would hold the servers' billed events behind it.
+func TestClientTrafficReportThatCannotBeStoredIsDropped(t *testing.T) {
+	s, sink := newTrafficTestTower(t)
+	ctx := context.Background()
+	exporter, _ := newTestConn("exporter", protocol.RoleClient)
+	s.handleTrafficReport(ctx, exporter, report(1,
+		protocol.TrafficRecord{SessionID: "huge-up", TunnelID: "tun", BytesUp: 1 << 63},
+		protocol.TrafficRecord{SessionID: "huge-down", TunnelID: "tun", BytesDown: maxP2PReportBytes + 1},
+		protocol.TrafficRecord{SessionID: strings.Repeat("s", 65), TunnelID: "tun", BytesUp: 1},
+		protocol.TrafficRecord{SessionID: "nul\x00", TunnelID: "tun", BytesUp: 1},
+		protocol.TrafficRecord{SessionID: "fine", TunnelID: "tun", BytesUp: maxP2PReportBytes},
+	))
+	srv, _ := newTestConn("srv-a", protocol.RoleServer)
+	s.handleTrafficReport(ctx, srv, report(1,
+		protocol.TrafficRecord{SessionID: "relayed", TunnelID: "tun", Leg: protocol.TrafficLegBoth, BytesUp: 7},
+	))
+	s.traffic.close()
+
+	if len(sink.events) != 2 || sink.events[0].SessionID != "fine" ||
+		sink.events[1].Path != traffic.PathRelayed || sink.events[1].BytesUp != 7 {
+		t.Fatalf("got %+v, want the storable claim and the relayed event", sink.events)
+	}
+}
+
+// A database from before the tunnel joined the traffic key loses the old unique index,
+// which would refuse a second tunnel's row for one session.
+func TestOpenDBDropsTheOldTrafficKey(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "tower.db")
+	db, err := openDB(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Exec("CREATE UNIQUE INDEX " + oldTrafficMinuteKey + " ON traffic_minutes (bucket, session_id, server_id, leg)").Error; err != nil {
+		t.Fatal(err)
+	}
+	if db, err = openDB(path); err != nil {
+		t.Fatal(err)
+	}
+	if db.Migrator().HasIndex(&model.TrafficMinute{}, oldTrafficMinuteKey) {
+		t.Fatal("the old key is still there")
+	}
+	store := traffic.NewGORM(db, 0)
+	at := time.Now()
+	for _, tunnel := range []string{"a", "b"} {
+		if err := store.Write(context.Background(), []traffic.Event{{SessionID: "s", TunnelID: tunnel, Leg: protocol.TrafficLegBoth, WindowEnd: at}}); err != nil {
+			t.Fatal(err)
 		}
 	}
 }

@@ -10,8 +10,8 @@ date: the code is the truth** (`pkg/tower/cluster.go`). `{p}` is the key prefix.
 | `{p}:events` | Channel: presence changes, so every tower's view stays current between resyncs (every 5s). |
 | `{p}:node:<tower>` | Channel per tower: envelopes to deliver to an agent it holds, offers to forward and their acknowledgements, disconnects, maintenance. |
 | `{p}:ticket:<secret>` | One-time RPC ticket, taken with `GETDEL`; a ticket issued by one tower is redeemed on another. |
-| `{p}:session:<id>` | Relayed session recorded at broker time, read by the tower the server reports traffic to. |
-| `{p}:seq:<server>` | Newest traffic report taken from a server, so a resend to another tower is not counted twice. |
+| `{p}:session:<id>` | Session recorded at broker time, relayed or peer-to-peer (no entry server), read by the tower its traffic is reported to. |
+| `{p}:seq:<agent>` | Newest traffic report taken from a server or client, so a resend to another tower is not counted twice. |
 | `{p}:lease:rebalance` | One tower at a time runs the rebalancer. |
 
 An agent still has exactly one RPC socket. A tower reaches an agent another tower holds

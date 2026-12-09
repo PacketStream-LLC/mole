@@ -1,12 +1,17 @@
-# Relay traffic
+# Traffic
 
 Servers count the bytes they relay and report them to the tower, which attributes
-them to tunnels, consumers and owners. Peer-to-peer sessions never cross a server
-and are not counted.
+them to tunnels, consumers and owners. That is **relayed** traffic.
+
+A peer-to-peer session never crosses a server, so no server can count it. The client
+exporting the tunnel counts it instead and tells the tower: that is **p2p** traffic.
+It is the client's own word, nothing checks it, and a client can be set not to report
+it (see "Client setting"). Use it to see what is used, never to bill.
 
 ## What is recorded
 
-Per session, per window:
+Per session, per window. A p2p record has the tunnel, the consumer and what was
+carried; it has no server, addresses or denials.
 
 | Field | Meaning |
 |---|---|
@@ -105,7 +110,9 @@ mole-server tower clickhouse-provision             # apply it
 It reads `traffic.kafka` and `traffic.clickhouse` (see "Configure the tower" below), applies over HTTP to
 the first of `traffic.clickhouse.hosts` as `traffic.clickhouse.user`, and prints each
 statement as it goes. Run it with the `mole` user's credentials. Every statement is
-`IF NOT EXISTS`, so it is safe to rerun.
+`IF NOT EXISTS`, so it is safe to rerun. It does not alter tables that already exist: a
+schema made before p2p traffic was counted has to be migrated by hand, before the tower
+is upgraded, with the statements in [ai/traffic.md](ai/traffic.md).
 
 | Flag | Meaning |
 |---|---|
@@ -186,6 +193,18 @@ mole traffic --by tunnel
 If nothing lands in ClickHouse, check its server log and `system.kafka_consumers`.
 Up to 100 unparseable messages are skipped (`kafka_skip_broken_messages`).
 
+## Client setting
+
+A client reports what it served peer to peer every 15 seconds. To turn that off:
+
+| Setting | Env | Flag |
+|---|---|---|
+| `disable_traffic_report` | `MOLE_CLIENT_DISABLE_TRAFFIC_REPORT` | `mole daemon --disable-traffic-report` |
+
+Its peer-to-peer sessions then show no traffic on the tower. Relayed traffic is
+counted by servers and is not affected. A tower older than this feature takes no such
+report, and the client stops offering it.
+
 ## Server setting
 
 | Setting | Env | Default |
@@ -229,7 +248,8 @@ The tower takes the same settings (`proxy_protocol`, `trusted_proxies`,
 |---|---|
 | `from`, `to` | RFC 3339; default the last 24h |
 | `step` | bucket width in whole minutes (`1m`, `1h`, `24h`); empty totals the range |
-| `group_by` | comma-separated: `tunnel`, `consumer`, `server`, `owner`, `session`, `leg`, `src_ip`, `dst_ip`, `protocol`, `deny_reason` |
+| `group_by` | comma-separated: `tunnel`, `consumer`, `server`, `owner`, `session`, `leg`, `type`, `src_ip`, `dst_ip`, `protocol`, `deny_reason` |
+| `type` | `combined` (default), `relayed` or `p2p`. Ask for `relayed` for anything you bill |
 | `tunnel_id`, `consumer_id`, `server_id`, `session_id`, `owner_id`, `src_ip`, `dst_ip` | filters |
 | `leg` | `consumer` (default), `exporter` or `all` |
 
@@ -246,6 +266,8 @@ mole traffic --by tunnel
 mole traffic --tunnel web --since 168h --step 24h
 mole traffic --by session --since 1h
 mole traffic --by server --leg all
+mole traffic --by type,tunnel
+mole traffic --type relayed --since 720h
 mole traffic --by src_ip,tunnel --since 1h
 mole traffic --by deny_reason,src_ip
 ```

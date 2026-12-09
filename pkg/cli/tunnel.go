@@ -6,7 +6,11 @@ package cli
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
+	"net/http"
 	"strings"
 
 	"github.com/PacketStream-LLC/mole/internal/protocol"
@@ -27,6 +31,69 @@ func newTunnelCmd() *cobra.Command {
 	}
 	cmd.AddCommand(newTunnelAddCmd(), newTunnelRemoveCmd(), newTunnelListCmd())
 	return cmd
+}
+
+// tunnelJSON is a tunnel as --json prints it. Target and ProxyProtocol are there only
+// where the tower lets this caller manage the tunnel.
+type tunnelJSON struct {
+	ID            string                        `json:"id"`
+	Name          string                        `json:"name"`
+	ClientID      string                        `json:"client_id"`
+	ClientName    string                        `json:"client_name,omitempty"`
+	Target        string                        `json:"target,omitempty"`
+	Mode          protocol.TunnelMode           `json:"mode"`
+	ProxyProtocol protocol.ProxyProtocolVersion `json:"proxy_protocol,omitempty"`
+}
+
+// tunnelsJSON is what both lists print under --json. ClientID is this machine's
+// client, empty before it has registered, so a reader can tell its own tunnels apart.
+type tunnelsJSON struct {
+	ClientID string       `json:"client_id"`
+	Tunnels  []tunnelJSON `json:"tunnels"`
+}
+
+// writeTunnelsJSON prints the tunnels the caller can reach. mine narrows them to the
+// client named, or this machine's, and adds their targets; otherwise each row says
+// which client exports it.
+func writeTunnelsJSON(ctx context.Context, out io.Writer, rest *towerclient.REST, cfg config.ClientConfig, query, clientID string, mine bool) error {
+	resp, err := rest.ListTunnels(ctx, query)
+	if err != nil {
+		return err
+	}
+	res := tunnelsJSON{Tunnels: []tunnelJSON{}}
+	if st, err := config.LoadState(cfg.StateFile); err == nil {
+		res.ClientID = st.ID
+	}
+	want := ""
+	names := map[string]string{}
+	if mine {
+		if want = clientID; want == "" {
+			want = res.ClientID
+		}
+	} else if list, err := rest.ListClients(ctx, ""); err == nil {
+		// A name is decoration: a caller who may not list clients still gets the ids.
+		for _, c := range list.Clients {
+			names[c.ID] = c.Name
+		}
+	}
+	for _, t := range resp.Tunnels {
+		if want != "" && t.ClientID != want {
+			continue
+		}
+		row := tunnelJSON{ID: t.ID, Name: t.Name, ClientID: t.ClientID, ClientName: names[t.ClientID], Mode: t.Mode}
+		if mine {
+			// A tunnel the caller reaches but may not manage keeps its target to itself; a tower that fails is an error.
+			d, err := rest.GetTunnelConfig(ctx, t.ID)
+			var refused *towerclient.StatusError
+			if err == nil {
+				row.Target, row.ProxyProtocol = d.Target, d.ProxyProtocol
+			} else if !errors.As(err, &refused) || (refused.Status != http.StatusForbidden && refused.Status != http.StatusNotFound) {
+				return err
+			}
+		}
+		res.Tunnels = append(res.Tunnels, row)
+	}
+	return json.NewEncoder(out).Encode(res)
 }
 
 func tunnelREST(cmd *cobra.Command, cfg config.ClientConfig) *towerclient.REST {
@@ -80,6 +147,7 @@ func newTunnelAddCmd() *cobra.Command {
 		mode          string
 		clientID      string
 		proxyProtocol string
+		asJSON        bool
 	)
 	cmd := &cobra.Command{
 		Use:   "add <target>",
@@ -96,6 +164,7 @@ func newTunnelAddCmd() *cobra.Command {
 	cmd.Flags().StringVar(&clientID, "client", "", "client to define it on (defaults to this one)")
 	cmd.Flags().StringVar(&proxyProtocol, "proxy-protocol", "",
 		"send the target a PROXY protocol header carrying the end user's address: \"v1\" or \"v2\" (default none)")
+	cmd.Flags().BoolVar(&asJSON, "json", false, "print the tunnel as JSON")
 	cmd.RunE = func(cmd *cobra.Command, args []string) error {
 		cfg, err := resolve()
 		if err != nil {
@@ -125,6 +194,9 @@ func newTunnelAddCmd() *cobra.Command {
 			return err
 		}
 		out := cmd.OutOrStdout()
+		if asJSON {
+			return json.NewEncoder(out).Encode(tun)
+		}
 		fmt.Fprintf(out, "added tunnel %s (%s -> %s, %s)\n", tun.ID, tun.Name, tun.Target, tun.Mode)
 		fmt.Fprintln(cmd.ErrOrStderr(),
 			"A running client picks this up immediately; otherwise it is served when one starts.")
@@ -165,7 +237,10 @@ func newTunnelRemoveCmd() *cobra.Command {
 }
 
 func newTunnelListCmd() *cobra.Command {
-	var clientID string
+	var (
+		clientID string
+		asJSON   bool
+	)
 	cmd := &cobra.Command{
 		Use:     "list",
 		Short:   "List this client's tunnels",
@@ -175,6 +250,7 @@ func newTunnelListCmd() *cobra.Command {
 	resolve := clientFlags(cmd)
 	cmd.Flags().StringVar(&clientID, "client", "",
 		"list this client's tunnels instead; empty lists every tunnel the caller can reach")
+	cmd.Flags().BoolVar(&asJSON, "json", false, "print the tunnels as JSON, with their targets")
 	cmd.RunE = func(cmd *cobra.Command, args []string) error {
 		cfg, err := resolve()
 		if err != nil {
@@ -182,6 +258,9 @@ func newTunnelListCmd() *cobra.Command {
 		}
 		ctx := cmd.Context()
 		rest := tunnelREST(cmd, cfg)
+		if asJSON {
+			return writeTunnelsJSON(ctx, cmd.OutOrStdout(), rest, cfg, "", clientID, true)
+		}
 
 		resp, err := rest.ListTunnels(ctx, "")
 		if err != nil {

@@ -101,7 +101,14 @@ var chRawColumns = []chColumn{
 	{"protocol", "LowCardinality(String)", ""},
 	{"streams_denied", "UInt32", ""},
 	{"deny_reason", "LowCardinality(String)", ""},
+	chPathColumn,
 }
+
+// chPathColumn is last in both tables and defaulted, so ALTER ... ADD COLUMN on a
+// deployment from before peer-to-peer was counted gives the same schema as a fresh one,
+// with every existing row relayed. It is not in the per-minute sorting key: a p2p row has
+// an empty server_id, so it never shares a key with a relayed row.
+var chPathColumn = chColumn{"path", "LowCardinality(String) DEFAULT 'relayed'", ""}
 
 var chAggColumns = []chColumn{
 	{"bucket", "DateTime('UTC')", ""},
@@ -116,6 +123,7 @@ var chAggColumns = []chColumn{
 	{"streams_opened", "UInt64", ""},
 	{"streams_closed", "UInt64", ""},
 	{"streams_denied", "UInt64", ""},
+	chPathColumn,
 }
 
 func chColumns(cols []chColumn, withCodec bool) string {
@@ -221,7 +229,8 @@ func (g *ClickHouseDDLGenerator) GenerateProvisionAll() string {
     streams_denied UInt32,
     deny_reason String,
     window_start_ms Int64,
-    window_end_ms Int64
+    window_end_ms Int64,
+    path String
 )
     ENGINE = Kafka
     SETTINGS
@@ -233,7 +242,25 @@ func (g *ClickHouseDDLGenerator) GenerateProvisionAll() string {
 
 `, g.qualified(queue), g.Cluster, g.Brokers, g.Topic, g.consumerGroup(), g.SkipBrokenMessages)
 
-	// The views, last, so nothing is consumed before the tables it lands in exist.
+	// The views, last, and the one reading the queue last of all: consuming starts when it
+	// is attached, and a row stored before the per-minute view exists never reaches it.
+	if g.DropTables {
+		g.drop(&sb, "VIEW", aggMV)
+	}
+	fmt.Fprintf(&sb, `CREATE MATERIALIZED VIEW IF NOT EXISTS %s ON CLUSTER %s
+    TO %s
+    AS SELECT
+        toStartOfMinute(window_end) AS bucket,
+        owner_id, tunnel_id, consumer_id, consumer_owner_id, server_id, leg, path,
+        sum(bytes_up) AS bytes_up,
+        sum(bytes_down) AS bytes_down,
+        sum(toUInt64(streams_opened)) AS streams_opened,
+        sum(toUInt64(streams_closed)) AS streams_closed,
+        sum(toUInt64(streams_denied)) AS streams_denied
+    FROM %s
+    GROUP BY bucket, owner_id, tunnel_id, consumer_id, consumer_owner_id, server_id, leg, path;
+
+`, g.qualified(aggMV), g.Cluster, g.qualified(aggLocal), g.qualified(rawLocal))
 	if g.DropTables {
 		g.drop(&sb, "VIEW", rawMV)
 	}
@@ -245,27 +272,11 @@ func (g *ClickHouseDDLGenerator) GenerateProvisionAll() string {
         server_id, session_id, tunnel_id, leg,
         exporter_client_id, owner_id, consumer_id, consumer_role, consumer_owner_id,
         attributed, bytes_up, bytes_down, streams_opened, streams_closed,
-        src_ip, src_port, dst_ip, dst_port, protocol, streams_denied, deny_reason
+        src_ip, src_port, dst_ip, dst_port, protocol, streams_denied, deny_reason,
+        if(path = '', 'relayed', path) AS path
     FROM %s;
 
 `, g.qualified(rawMV), g.Cluster, g.qualified(rawLocal), g.qualified(queue))
-	if g.DropTables {
-		g.drop(&sb, "VIEW", aggMV)
-	}
-	fmt.Fprintf(&sb, `CREATE MATERIALIZED VIEW IF NOT EXISTS %s ON CLUSTER %s
-    TO %s
-    AS SELECT
-        toStartOfMinute(window_end) AS bucket,
-        owner_id, tunnel_id, consumer_id, consumer_owner_id, server_id, leg,
-        sum(bytes_up) AS bytes_up,
-        sum(bytes_down) AS bytes_down,
-        sum(toUInt64(streams_opened)) AS streams_opened,
-        sum(toUInt64(streams_closed)) AS streams_closed,
-        sum(toUInt64(streams_denied)) AS streams_denied
-    FROM %s
-    GROUP BY bucket, owner_id, tunnel_id, consumer_id, consumer_owner_id, server_id, leg;
-
-`, g.qualified(aggMV), g.Cluster, g.qualified(aggLocal), g.qualified(rawLocal))
 
 	return sb.String()
 }
@@ -403,6 +414,10 @@ func (c *ClickHouse) Query(ctx context.Context, q Query) ([]Row, error) {
 		}
 		where = append(where, "has(?, leg)")
 		args = append(args, legs)
+	}
+	if q.Path != "" {
+		where = append(where, "path = ?")
+		args = append(args, q.Path)
 	}
 	if q.Scope != nil {
 		if len(q.Scope) == 0 {

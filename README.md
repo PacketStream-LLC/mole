@@ -27,9 +27,18 @@ settings it takes.
 
 ## Install
 
-- **Client:** download `mole-<os>-<arch>` from the
-  [releases](https://github.com/PacketStream-LLC/mole/releases) and check it against
-  `SHA256SUMS`, or `go install github.com/PacketStream-LLC/mole/cmd/mole@latest`.
+- **Client:** every tower serves an installer that downloads the client, checks it
+  against the release's `SHA256SUMS`, signs it in to that tower and, on macOS and Linux,
+  keeps it running in the background (`mole daemon install`):
+
+  ```sh
+  curl -fsSL https://tower.example.com/install.sh | sh     # macOS and Linux
+  irm https://tower.example.com/install.ps1 | iex          # Windows
+  ```
+
+  Or download `mole-<os>-<arch>` from the
+  [releases](https://github.com/PacketStream-LLC/mole/releases) yourself, or
+  `go install github.com/PacketStream-LLC/mole/cmd/mole@latest`.
 - **Tower and server:** the `ghcr.io/packetstream-llc/mole-server` image, tagged with the
   release version (`0.1.0`, `0.1`) and `latest`.
 

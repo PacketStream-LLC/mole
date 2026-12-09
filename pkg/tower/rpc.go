@@ -251,10 +251,7 @@ func (s *Server) dispatch(ctx context.Context, conn *rpcConn, env protocol.Envel
 		}
 		s.handleDrainRequest(conn, env)
 	case protocol.MsgTrafficReport:
-		if conn.role != protocol.RoleServer {
-			s.sendError(conn, env.ID, "only a server may report traffic")
-			return
-		}
+		// A server reports what it relayed and a client what it served peer to peer.
 		// Attribution reads the database, so it is kept off the read loop.
 		s.spawnRequest(workers, conn, env, func() { s.handleTrafficReport(ctx, conn, env) })
 	case protocol.MsgSignal:
@@ -496,6 +493,9 @@ func (s *Server) brokerPeerToPeer(ctx context.Context, req *rpcConn, env protoco
 		// Relayed does not need the exporter to answer signaling, so it may still work.
 		return false
 	}
+
+	// No server: that is what marks the session peer-to-peer when its exporter reports it.
+	s.recordRelayedSession(sessionID, req, tunnel, "", "")
 
 	resp := protocol.BrokerResponsePayload{
 		SessionID: sessionID,

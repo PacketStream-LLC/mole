@@ -76,8 +76,9 @@ const (
 	MsgServerEvict   MessageType = "server_evict"
 
 	// MsgTrafficReport is sent by a server with the bytes it relayed per session
-	// since its last report, as deltas. Answered with MsgTrafficReportAck. Direct
-	// sessions cross no server and are never counted.
+	// since its last report, as deltas, and by an exporting client with the bytes it
+	// served peer to peer. Answered with MsgTrafficReportAck. Which path a report is
+	// for comes from the sender's role, never from the report.
 	MsgTrafficReport    MessageType = "traffic_report"
 	MsgTrafficReportAck MessageType = "traffic_report_ack"
 
@@ -292,6 +293,11 @@ type ErrorPayload struct {
 	Message string `json:"message"`
 }
 
+// TrafficReportServerOnly is how a tower from before clients reported traffic refuses
+// a client's report. Released towers say exactly this, so a client can tell "never"
+// from "not now".
+const TrafficReportServerOnly = "only a server may report traffic"
+
 // TrafficLeg says which client-facing segment of a relayed session a server
 // carried. Each session has one consumer-side and one exporter-side record per
 // window ("both" counts as each), meshed or not.
@@ -307,7 +313,8 @@ const (
 )
 
 // TrafficRecord is the bytes one server relayed for one session and leg over a
-// report window. Counts are deltas since the previous report.
+// report window, or the bytes one exporting client served peer to peer for one
+// session, which has no leg. Counts are deltas since the previous report.
 type TrafficRecord struct {
 	SessionID string     `json:"session_id"`
 	TunnelID  string     `json:"tunnel_id"`

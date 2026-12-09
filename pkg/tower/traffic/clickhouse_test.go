@@ -32,6 +32,25 @@ func TestClickHouseProvisionDDL(t *testing.T) {
 			t.Errorf("provisioning DDL lacks %q", want)
 		}
 	}
+	// Both storage tables and their Distributed tables say which path a row took, old
+	// rows and events from a tower that sends no path read as relayed, and the per-minute
+	// view keeps the paths apart.
+	if got := strings.Count(ddl, "path LowCardinality(String) DEFAULT 'relayed'"); got != 4 {
+		t.Errorf("%d tables have the path column, want 4", got)
+	}
+	for _, want := range []string{
+		"window_end_ms Int64,\n    path String\n",
+		"if(path = '', 'relayed', path) AS path",
+		"GROUP BY bucket, owner_id, tunnel_id, consumer_id, consumer_owner_id, server_id, leg, path;",
+	} {
+		if !strings.Contains(ddl, want) {
+			t.Errorf("provisioning DDL lacks %q", want)
+		}
+	}
+	// Consuming starts when the view on the queue is attached, so it comes last.
+	if strings.Index(ddl, "relay_traffic_1m_mv_local") > strings.Index(ddl, "relay_traffic_mv_local") {
+		t.Error("the view on the queue is created before the per-minute view")
+	}
 	if strings.Contains(ddl, "DROP") {
 		t.Error("DROP emitted without --drop")
 	}

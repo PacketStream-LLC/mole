@@ -22,6 +22,8 @@ func (s *Server) buildApp() *fiber.App {
 	app.Use(logger.New(logger.Config{Next: skipRequestLog}))
 	app.Get("/", handleStatus)
 	app.Get("/health", handleStatus)
+	app.Get("/install.sh", s.handleInstallScript)
+	app.Get("/install.ps1", s.handleInstallPowerShell)
 
 	// CORS is needed only when the UI is served from another origin, such as the Vite
 	// dev server. New refuses wildcard origins because these endpoints are credentialed.

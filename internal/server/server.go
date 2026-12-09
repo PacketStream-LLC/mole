@@ -31,7 +31,7 @@ type Server struct {
 	client  *agent.Agent
 	data    *dataPlane
 	health  health
-	traffic *trafficReporter
+	traffic *agent.TrafficReporter
 }
 
 // New creates a server agent that authorizes tower requests with the configured static
@@ -148,7 +148,7 @@ func (n *Server) Run(ctx context.Context) error {
 	// The tower can now send this server new work.
 	n.health.ready.Store(true)
 
-	n.traffic = newTrafficReporter(n.data.traffic, func(ctx context.Context, report protocol.TrafficReportPayload) error {
+	n.traffic = agent.NewTrafficReporter(n.data.traffic.collect, func(ctx context.Context, report protocol.TrafficReportPayload) error {
 		_, err := agent.Request[protocol.TrafficReportAckPayload](ctx, client, protocol.MsgTrafficReport, report)
 		return err
 	})
@@ -163,7 +163,7 @@ func (n *Server) Run(ctx context.Context) error {
 	if interval <= 0 {
 		interval = time.Duration(config.DefaultTrafficReport)
 	}
-	go n.traffic.run(runCtx, interval)
+	go n.traffic.Run(runCtx, interval)
 	go func() {
 		for {
 			select {
@@ -236,8 +236,8 @@ func (n *Server) drain(client *agent.Agent) {
 
 	closed := n.data.evictExporters()
 	// The last report goes out while the RPC channel is still open.
-	flushCtx, cancelFlush := context.WithTimeout(context.Background(), trafficReportTimeout)
-	n.traffic.flush(flushCtx)
+	flushCtx, cancelFlush := context.WithTimeout(context.Background(), agent.TrafficReportTimeout)
+	n.traffic.Flush(flushCtx)
 	cancelFlush()
 	logs.Warnf("server drained: %d clients moved, %d exporter sessions closed, %d streams cut at the deadline",
 		resp.EvictedClients, closed, n.data.activeStreams())

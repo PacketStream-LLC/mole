@@ -189,8 +189,8 @@ func (r *REST) PickServer(ctx context.Context, preferred string) (protocol.Disco
 	return protocol.DiscoveredServer{}, fmt.Errorf("towerclient: no server is available to carry the tunnel")
 }
 
-// QueryTraffic sums relayed traffic the caller can see. params are the query string of
-// GET /v1/traffic: from, to, step, group_by, leg and the id filters.
+// QueryTraffic sums traffic the caller can see. params are the query string of
+// GET /v1/traffic: from, to, step, group_by, leg, type and the id filters.
 func (r *REST) QueryTraffic(ctx context.Context, params url.Values) (protocol.TrafficResponse, error) {
 	var resp protocol.TrafficResponse
 	path := "/v1/traffic"

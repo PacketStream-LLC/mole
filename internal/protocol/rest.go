@@ -444,8 +444,8 @@ type SetUserAdminRequest struct {
 
 // --- traffic DTOs ---
 
-// TrafficRow is one group of relayed traffic. Only the grouped-by fields are
-// set; Bucket is set when the query had a step.
+// TrafficRow is one group of traffic. Only the grouped-by fields are set; Bucket is
+// set when the query had a step.
 type TrafficRow struct {
 	Bucket        string `json:"bucket,omitempty" doc:"Start of the time bucket, RFC 3339"`
 	TunnelID      string `json:"tunnel_id,omitempty"`
@@ -454,6 +454,7 @@ type TrafficRow struct {
 	OwnerID       string `json:"owner_id,omitempty"`
 	SessionID     string `json:"session_id,omitempty"`
 	Leg           string `json:"leg,omitempty"`
+	Type          string `json:"type,omitempty" doc:"relayed: counted by a server. p2p: claimed by the exporting client, unverified"`
 	SrcIP         string `json:"src_ip,omitempty" doc:"Where the consumer connected from"`
 	DstIP         string `json:"dst_ip,omitempty" doc:"The server address the consumer reached"`
 	Protocol      string `json:"protocol,omitempty" doc:"tcp, or udp for WebRTC"`
@@ -466,9 +467,11 @@ type TrafficRow struct {
 
 // TrafficResponse is returned by the traffic query endpoint.
 type TrafficResponse struct {
-	From    string       `json:"from"`
-	To      string       `json:"to"`
-	Step    string       `json:"step,omitempty"`
+	From string `json:"from"`
+	To   string `json:"to"`
+	Step string `json:"step,omitempty"`
+	// Type is absent from a tower that predates it, which counts relayed traffic only.
+	Type    string       `json:"type" doc:"What was counted: relayed, p2p or combined"`
 	GroupBy []string     `json:"group_by"`
 	Rows    []TrafficRow `json:"rows"`
 }
