@@ -84,6 +84,14 @@ func (r *REST) DeleteServer(ctx context.Context, id string) error {
 	return r.do(ctx, http.MethodDelete, "/v1/servers/"+url.PathEscape(id), nil, nil)
 }
 
+// RenameClient gives a client a name that holds across its reconnects. An empty name
+// returns it to the one the client reports.
+func (r *REST) RenameClient(ctx context.Context, id, name string) (protocol.ClientInfo, error) {
+	var resp protocol.ClientInfo
+	err := r.do(ctx, http.MethodPatch, "/v1/clients/"+url.PathEscape(id), protocol.UpdateClientRequest{Name: &name}, &resp)
+	return resp, err
+}
+
 // DeleteClient removes a client and the tunnels it serves. An ephemeral agent calls it
 // on itself.
 func (r *REST) DeleteClient(ctx context.Context, id string) error {

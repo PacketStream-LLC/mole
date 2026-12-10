@@ -5,6 +5,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -118,5 +119,79 @@ func TestTunnelEditSendsOnlyTheFlagsGiven(t *testing.T) {
 	cmd.SetArgs([]string{"edit", "t1", "--tower", tower.URL, "--token", "x"})
 	if err := cmd.Execute(); err == nil {
 		t.Fatal("an edit that changes nothing should be refused")
+	}
+}
+
+func TestUnregisterRemovesTheClientAndItsLocalIdentity(t *testing.T) {
+	isolateCredentials(t)
+	deleted := ""
+	tower := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.URL.Path == "/v1/tunnels":
+			w.Write([]byte(`{"tunnels":[{"id":"t1","name":"web","client_id":"c1","mode":"relayed"},{"id":"t2","name":"x","client_id":"c2","mode":"relayed"}]}`))
+		case r.Method == http.MethodDelete && strings.HasPrefix(r.URL.Path, "/v1/clients/"):
+			deleted = strings.TrimPrefix(r.URL.Path, "/v1/clients/")
+			w.WriteHeader(http.StatusNoContent)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer tower.Close()
+
+	cfg := filepath.Join(t.TempDir(), "client.json")
+	state := filepath.Join(filepath.Dir(cfg), "state.json")
+	os.WriteFile(cfg, []byte(`{"state_file":"`+filepath.ToSlash(state)+`"}`), 0o600)
+	os.WriteFile(state, []byte(`{"id":"c1"}`), 0o600)
+	run := func(args ...string) (string, error) {
+		var out strings.Builder
+		cmd := newUnregisterCmd()
+		cmd.SetOut(&out)
+		cmd.SetErr(io.Discard)
+		cmd.SetArgs(append(args, "--config", cfg, "--tower", tower.URL, "--token", "x"))
+		return out.String(), cmd.Execute()
+	}
+
+	if _, err := run(); err == nil || deleted != "" {
+		t.Fatalf("without --yes nothing may be removed (err %v, deleted %q)", err, deleted)
+	}
+	// Another machine's client leaves this one's identity alone.
+	if _, err := run("--client", "c2", "--yes"); err != nil || deleted != "c2" {
+		t.Fatalf("err %v, deleted %q", err, deleted)
+	}
+	if _, err := os.Stat(state); err != nil {
+		t.Fatal("removing another client dropped this machine's identity")
+	}
+	if _, err := run("--yes"); err != nil || deleted != "c1" {
+		t.Fatalf("err %v, deleted %q", err, deleted)
+	}
+	if _, err := os.Stat(state); !os.IsNotExist(err) {
+		t.Fatal("this machine's identity should be forgotten")
+	}
+}
+
+func TestRenameSendsTheNameEvenWhenEmpty(t *testing.T) {
+	isolateCredentials(t)
+	var sent string
+	tower := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPatch || r.URL.Path != "/v1/clients/c1" {
+			http.NotFound(w, r)
+			return
+		}
+		body, _ := io.ReadAll(r.Body)
+		sent = strings.TrimSpace(string(body))
+		w.Write([]byte(`{"id":"c1","name":"desk"}`))
+	}))
+	defer tower.Close()
+
+	for name, want := range map[string]string{"desk": `{"name":"desk"}`, "": `{"name":""}`} {
+		cmd := newRenameCmd()
+		cmd.SetOut(io.Discard)
+		cmd.SetArgs([]string{name, "--client", "c1", "--tower", tower.URL, "--token", "x"})
+		if err := cmd.Execute(); err != nil {
+			t.Fatal(err)
+		}
+		if sent != want {
+			t.Fatalf("sent %s, want %s", sent, want)
+		}
 	}
 }

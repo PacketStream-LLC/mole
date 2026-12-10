@@ -3,15 +3,18 @@ package cli
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net"
+	"net/http"
 	"os"
 	"time"
 
 	"github.com/PacketStream-LLC/mole/internal/client"
 	"github.com/PacketStream-LLC/mole/internal/exportdir"
 	"github.com/PacketStream-LLC/mole/internal/logs"
+	"github.com/PacketStream-LLC/mole/internal/towerclient"
 	"github.com/PacketStream-LLC/mole/pkg/config"
 	"github.com/PacketStream-LLC/mole/pkg/molesdk"
 	"github.com/spf13/cobra"
@@ -35,6 +38,8 @@ func newClientCmd() *cobra.Command {
 	cmd.AddCommand(newClientExportCmd())
 	cmd.AddCommand(newClientConnectCmd())
 	cmd.AddCommand(newTrafficCmd())
+	cmd.AddCommand(newUnregisterCmd())
+	cmd.AddCommand(newRenameCmd())
 	return cmd
 }
 
@@ -390,4 +395,107 @@ func openExportListener(uds, tcp string) (net.Listener, string, error) {
 		return nil, "", err
 	}
 	return ln, "tcp:" + tcp, nil
+}
+
+// newUnregisterCmd removes a client from the tower, with the tunnels it serves. Signing
+// out leaves the client registered, so this is how a machine is taken off the account.
+func newUnregisterCmd() *cobra.Command {
+	var (
+		clientID string
+		yes      bool
+	)
+	cmd := &cobra.Command{
+		Use:   "unregister",
+		Short: "Remove this machine's client, and its tunnels, from the tower",
+		Long: "Remove a client from the tower together with every tunnel it serves. " +
+			"Without --client it is this machine's: its local identity is forgotten too, " +
+			"so the next `mole daemon` registers as a new client.",
+		Args: cobra.NoArgs,
+	}
+	resolve := clientFlags(cmd)
+	cmd.Flags().StringVar(&clientID, "client", "", "client to remove (defaults to this one)")
+	cmd.Flags().BoolVar(&yes, "yes", false, "remove without asking again")
+	cmd.RunE = func(cmd *cobra.Command, args []string) error {
+		cfg, err := resolve()
+		if err != nil {
+			return err
+		}
+		ctx := cmd.Context()
+		rest := tunnelREST(cmd, cfg)
+
+		st, err := config.LoadState(cfg.StateFile)
+		if err != nil {
+			return err
+		}
+		id := clientID
+		if id == "" {
+			id = st.ID
+		}
+		if id == "" {
+			return fmt.Errorf("this machine has no client registered with %s; name one with --client", cfg.TowerURL)
+		}
+
+		tunnels, err := rest.ListTunnels(ctx, "")
+		if err != nil {
+			return err
+		}
+		n := 0
+		for _, t := range tunnels.Tunnels {
+			if t.ClientID == id {
+				n++
+			}
+		}
+		if !yes {
+			return fmt.Errorf("this removes client %s and its %d tunnel(s) for good; repeat with --yes", id, n)
+		}
+
+		err = rest.DeleteClient(ctx, id)
+		// The tower no longer knowing this machine's client is the state asked for.
+		var refused *towerclient.StatusError
+		gone := errors.As(err, &refused) && refused.Status == http.StatusNotFound
+		if err != nil && !(gone && id == st.ID) {
+			return err
+		}
+		if id == st.ID {
+			if err := os.Remove(cfg.StateFile); err != nil && !os.IsNotExist(err) {
+				return fmt.Errorf("the client is removed, but its local identity is not: %w", err)
+			}
+		}
+		fmt.Fprintf(cmd.OutOrStdout(), "removed client %s and %d tunnel(s)\n", id, n)
+		return nil
+	}
+	return cmd
+}
+
+// newRenameCmd names a client at the tower, in place of the hostname it reports.
+func newRenameCmd() *cobra.Command {
+	var clientID string
+	cmd := &cobra.Command{
+		Use:   "rename <name>",
+		Short: "Rename this machine's client",
+		Long: "Give a client a name that holds across its reconnects. An empty name " +
+			"(\"\") returns it to the one the machine reports.",
+		Args: cobra.ExactArgs(1),
+	}
+	resolve := clientFlags(cmd)
+	cmd.Flags().StringVar(&clientID, "client", "", "client to rename (defaults to this one)")
+	cmd.RunE = func(cmd *cobra.Command, args []string) error {
+		cfg, err := resolve()
+		if err != nil {
+			return err
+		}
+		ctx := cmd.Context()
+		rest := tunnelREST(cmd, cfg)
+		id, err := resolveClientID(ctx, rest, cfg, clientID)
+		if err != nil {
+			return err
+		}
+		c, err := rest.RenameClient(ctx, id, args[0])
+		if err != nil {
+			return err
+		}
+		fmt.Fprintf(cmd.OutOrStdout(), "client %s is now called %s\n", c.ID, c.Name)
+		return nil
+	}
+	return cmd
 }

@@ -30,6 +30,10 @@ struct AccountSettings: View {
     @Environment(Mole.self) private var mole
     @Environment(\.openWindow) private var openWindow
     @State private var askingSignOut = false
+    @State private var askingRemove = false
+    @State private var askingName = false
+    @State private var newName = ""
+    @State private var removeError: String?
 
     var body: some View {
         Form {
@@ -67,6 +71,8 @@ struct AccountSettings: View {
                         }
                     } else {
                         if mole.console != nil { Button("Open Console") { mole.openConsole() } }
+                        Button("Rename This Mac…") { askingName = true }
+                        Button("Remove This Mac…", role: .destructive) { askingRemove = true }
                         Button("Sign Out…") { askingSignOut = true }
                     }
                 }
@@ -78,6 +84,25 @@ struct AccountSettings: View {
             Button("Sign Out", role: .destructive) { Task { await mole.signOut() } }
         } message: {
             Text("Its tunnels stop being served until it is signed in again.")
+        }
+        .confirmationDialog("Remove this Mac from your account?", isPresented: $askingRemove) {
+            Button("Remove and Sign Out", role: .destructive) {
+                Task { removeError = await mole.removeThisMac() }
+            }
+        } message: {
+            Text("This Mac and its tunnels are deleted from the tower. This cannot be undone.")
+        }
+        .alert("Rename This Mac", isPresented: $askingName) {
+            TextField("Name", text: $newName)
+            Button("Rename") { Task { removeError = await mole.rename(newName) } }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("The name other machines and the dashboard show for this Mac. Leave it empty to use this Mac's own name.")
+        }
+        .alert("That did not work", isPresented: .constant(removeError != nil)) {
+            Button("OK") { removeError = nil }
+        } message: {
+            Text(removeError ?? "")
         }
     }
 }

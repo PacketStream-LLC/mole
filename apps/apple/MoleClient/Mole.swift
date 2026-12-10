@@ -343,6 +343,23 @@ import SwiftUI
         await refresh()
     }
 
+    /// Names this Mac at the tower; an empty name returns to the one it reports. Returns what went wrong.
+    func rename(_ name: String) async -> String? {
+        let done = await run(["rename", "--", name])
+        await refresh()
+        return done.ok ? nil : done.said
+    }
+
+    /// Takes this Mac off the account: its client and tunnels at the tower, then the sign-in,
+    /// since a daemon still signed in would register it again. Returns what went wrong.
+    func removeThisMac() async -> String? {
+        stop()
+        let removed = await run(["unregister", "--yes"])
+        guard removed.ok else { await refresh(); return removed.said }
+        await signOut()
+        return nil
+    }
+
     /// Where tunnels are managed in a browser, as the tower says: its own console, a portal it names
     /// instead, or nil when it has none.
     var console: URL? { identity?.console.flatMap { URL(string: $0) } }
