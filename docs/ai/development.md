@@ -13,7 +13,7 @@ scripts/test e2e http   # the containerized topologies
 ```
 
 CI also has a `windows` job that `scripts/test` does not reproduce: it builds, vets and
-tests `./cmd/... ./internal/... ./pkg/...` on a Windows runner, then starts `mole.exe` signed out
+tests `./cmd/... ./internal/... ./pkg/...` (without the tower's packages, which are not shipped for Windows) on a Windows runner, then starts `mole.exe` signed out
 and the tray. It is the only place the Windows client runs.
 
 ## Local environment
