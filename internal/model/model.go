@@ -50,8 +50,10 @@ type Tunnel struct {
 	// ProxyProtocol is the PROXY protocol version ("v1", "v2") the target is sent, or
 	// empty for none.
 	ProxyProtocol string `gorm:"size:8;not null;default:''"`
-	CreatedAt     time.Time
-	UpdatedAt     time.Time
+	// DirectOnly refuses the relayed fallback of a "direct" tunnel.
+	DirectOnly bool `gorm:"not null;default:false"`
+	CreatedAt  time.Time
+	UpdatedAt  time.Time
 }
 
 // Server is a server agent: it can reach any tunnel the tower knows about and carries

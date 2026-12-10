@@ -2,9 +2,11 @@ package cli
 
 import (
 	"bytes"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/PacketStream-LLC/mole/pkg/config"
@@ -25,7 +27,7 @@ func TestTunnelListsAsJSON(t *testing.T) {
 	tower := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/v1/tunnels":
-			w.Write([]byte(`{"tunnels":[{"id":"t1","name":"web","client_id":"c1","mode":"relayed"},{"id":"t2","name":"db","client_id":"c2","mode":"direct"}]}`))
+			w.Write([]byte(`{"tunnels":[{"id":"t1","name":"web","client_id":"c1","mode":"relayed"},{"id":"t2","name":"db","client_id":"c2","mode":"direct","direct_only":true}]}`))
 		case "/v1/tunnels/t1/config":
 			if failing {
 				http.Error(w, "down", http.StatusBadGateway)
@@ -59,7 +61,7 @@ func TestTunnelListsAsJSON(t *testing.T) {
 	if got, want := run(newTunnelCmd(), "list"), `{"client_id":"c1","tunnels":[{"id":"t1","name":"web","client_id":"c1","target":"127.0.0.1:8080","mode":"relayed"}]}`+"\n"; got != want {
 		t.Fatalf("tunnel list:\n%s\nwant:\n%s", got, want)
 	}
-	if got, want := run(newClientListCmd()), `{"client_id":"c1","tunnels":[{"id":"t1","name":"web","client_id":"c1","client_name":"mac","mode":"relayed"},{"id":"t2","name":"db","client_id":"c2","client_name":"nas","mode":"direct"}]}`+"\n"; got != want {
+	if got, want := run(newClientListCmd()), `{"client_id":"c1","tunnels":[{"id":"t1","name":"web","client_id":"c1","client_name":"mac","mode":"relayed"},{"id":"t2","name":"db","client_id":"c2","client_name":"nas","mode":"direct","direct_only":true}]}`+"\n"; got != want {
 		t.Fatalf("list:\n%s\nwant:\n%s", got, want)
 	}
 
@@ -67,5 +69,54 @@ func TestTunnelListsAsJSON(t *testing.T) {
 	failing = true
 	if out, err := execute(newTunnelCmd(), "list"); err == nil {
 		t.Fatalf("a failing tower was listed as: %s", out)
+	}
+}
+
+// An edit sends only what was given: a flag left out must not reset the field.
+func TestTunnelEditSendsOnlyTheFlagsGiven(t *testing.T) {
+	isolateCredentials(t)
+	var sent string
+	tower := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/v1/tunnels" {
+			w.Write([]byte(`{"tunnels":[{"id":"t1","name":"web","client_id":"c1","mode":"relayed"}]}`))
+			return
+		}
+		if r.Method != http.MethodPatch || r.URL.Path != "/v1/tunnels/t1" {
+			http.NotFound(w, r)
+			return
+		}
+		body, _ := io.ReadAll(r.Body)
+		sent = string(body)
+		w.Write([]byte(`{"id":"t1","name":"web","client_id":"c1","target":"127.0.0.1:9090","mode":"relayed"}`))
+	}))
+	defer tower.Close()
+
+	cmd := newTunnelCmd()
+	cmd.SetOut(io.Discard)
+	cmd.SetArgs([]string{"edit", "t1", "--target", "9090", "--proxy-protocol", "", "--tower", tower.URL, "--token", "x"})
+	if err := cmd.Execute(); err != nil {
+		t.Fatal(err)
+	}
+	if want := `{"target":"127.0.0.1:9090","proxy_protocol":""}`; strings.TrimSpace(sent) != want {
+		t.Fatalf("sent %s, want %s", sent, want)
+	}
+
+	// Off is a value to send, unlike a flag that was not given.
+	cmd = newTunnelCmd()
+	cmd.SetOut(io.Discard)
+	cmd.SetArgs([]string{"edit", "t1", "--direct-only=false", "--tower", tower.URL, "--token", "x"})
+	if err := cmd.Execute(); err != nil {
+		t.Fatal(err)
+	}
+	if want := `{"direct_only":false}`; strings.TrimSpace(sent) != want {
+		t.Fatalf("sent %s, want %s", sent, want)
+	}
+
+	cmd = newTunnelCmd()
+	cmd.SetOut(io.Discard)
+	cmd.SetErr(io.Discard)
+	cmd.SetArgs([]string{"edit", "t1", "--tower", tower.URL, "--token", "x"})
+	if err := cmd.Execute(); err == nil {
+		t.Fatal("an edit that changes nothing should be refused")
 	}
 }

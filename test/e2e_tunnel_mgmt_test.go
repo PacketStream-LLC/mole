@@ -330,3 +330,74 @@ func TestCreateTunnelRequiresOwningTheClient(t *testing.T) {
 		t.Fatalf("cross-owner tunnel creation: status = %d, want 404", status)
 	}
 }
+
+// direct_only belongs to a direct tunnel: a relayed one refuses it, and a tunnel moved
+// to relayed loses it.
+func TestDirectOnlyNeedsADirectTunnel(t *testing.T) {
+	t.Parallel()
+	const token = "test-token"
+	towerURL := startTower(t, config.TowerConfig{BootstrapToken: token})
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	stateFile := filepath.Join(t.TempDir(), "exporter.state.json")
+	runClientOnce(t, ctx, config.ClientConfig{
+		TowerURL: towerURL, Token: token, Name: "exporter", StateFile: stateFile,
+	})
+	clientID := clientIDFromState(t, stateFile)
+
+	var refused protocol.TunnelDetail
+	if status := apiPostJSONInto(t, ctx, towerURL, token, "/v1/tunnels", protocol.CreateTunnelRequest{
+		ClientID: clientID, Name: "relayed-strict", Target: "127.0.0.1:1", DirectOnly: true,
+	}, &refused); status != http.StatusBadRequest {
+		t.Fatalf("create a relayed tunnel with direct_only: status %d, want 400", status)
+	}
+
+	tun := createTunnel(t, ctx, towerURL, token, protocol.CreateTunnelRequest{
+		ClientID: clientID, Name: "strict", Target: "127.0.0.1:1", Mode: protocol.ModeDirect, DirectOnly: true,
+	})
+	if !tun.DirectOnly {
+		t.Fatal("the created tunnel did not keep direct_only")
+	}
+	path := "/v1/tunnels/" + tun.ID
+	directOnly := func() bool {
+		t.Helper()
+		cfg, status := apiGet[protocol.TunnelDetail](t, ctx, towerURL, token, path+"/config")
+		info, infoStatus := apiGet[protocol.TunnelInfo](t, ctx, towerURL, token, path)
+		if status != http.StatusOK || infoStatus != http.StatusOK {
+			t.Fatalf("read tunnel: status %d and %d", status, infoStatus)
+		}
+		if cfg.DirectOnly != info.DirectOnly {
+			t.Fatalf("config says direct_only=%v, the consumer's view %v", cfg.DirectOnly, info.DirectOnly)
+		}
+		return cfg.DirectOnly
+	}
+	if !directOnly() {
+		t.Fatal("direct_only was not stored")
+	}
+
+	relayed, on, off := protocol.ModeRelayed, true, false
+	// Asking for both at once is a contradiction, not a request to clear it.
+	if status := apiPatchJSON(t, ctx, towerURL, token, path,
+		protocol.UpdateTunnelRequest{Mode: &relayed, DirectOnly: &on}); status != http.StatusBadRequest {
+		t.Fatalf("relayed with direct_only: status %d, want 400", status)
+	}
+	if status := apiPatchJSON(t, ctx, towerURL, token, path,
+		protocol.UpdateTunnelRequest{Mode: &relayed}); status != http.StatusOK || directOnly() {
+		t.Fatalf("moving to relayed: status %d, direct_only still set: %v", status, directOnly())
+	}
+	if status := apiPatchJSON(t, ctx, towerURL, token, path,
+		protocol.UpdateTunnelRequest{DirectOnly: &on}); status != http.StatusBadRequest {
+		t.Fatalf("direct_only on a relayed tunnel: status %d, want 400", status)
+	}
+	direct := protocol.ModeDirect
+	if status := apiPatchJSON(t, ctx, towerURL, token, path,
+		protocol.UpdateTunnelRequest{Mode: &direct, DirectOnly: &on}); status != http.StatusOK || !directOnly() {
+		t.Fatalf("direct with direct_only: status %d", status)
+	}
+	if status := apiPatchJSON(t, ctx, towerURL, token, path,
+		protocol.UpdateTunnelRequest{DirectOnly: &off}); status != http.StatusOK || directOnly() {
+		t.Fatalf("turning direct_only off: status %d", status)
+	}
+}

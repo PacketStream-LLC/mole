@@ -1,9 +1,12 @@
 package tower
 
 import (
+	"context"
 	"encoding/json"
+	"strings"
 	"testing"
 
+	"github.com/PacketStream-LLC/mole/internal/model"
 	"github.com/PacketStream-LLC/mole/internal/protocol"
 )
 
@@ -53,5 +56,60 @@ func TestEndpointAudienceIsRespected(t *testing.T) {
 	}
 	if eps := srv.endpointsFor(protocol.RoleClient); len(eps) != 1 || eps[0].Transport != "tcp" {
 		t.Fatalf("clients are shown %+v, want only tcp", eps)
+	}
+}
+
+// A direct-only tunnel is refused where a direct one would be relayed: when
+// peer-to-peer is unavailable, and when the consumer reports that its ICE failed.
+func TestDirectOnlyTunnelIsNotRelayed(t *testing.T) {
+	s, _ := newTrafficTestTower(t)
+	for _, row := range []*model.Tunnel{
+		{ID: "strict", ClientID: "exporter", Name: "strict", Mode: protocol.ModeDirect, DirectOnly: true},
+		{ID: "loose", ClientID: "exporter", Name: "loose", Mode: protocol.ModeDirect},
+	} {
+		if err := s.db.Create(row).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	consumer, wire := newTestConn("consumer", protocol.RoleClient)
+	consumer.admin = true
+	consumer.transports = []string{"webrtc"}
+
+	refusal := func(tunnelID string, forceRelay bool) string {
+		t.Helper()
+		wire.messages = nil
+		payload, _ := json.Marshal(protocol.BrokerRequestPayload{TunnelID: tunnelID, ForceRelay: forceRelay})
+		s.handleBrokerRequest(context.Background(), consumer, protocol.Envelope{Type: protocol.MsgBrokerRequest, ID: "1", Payload: payload})
+		envs := wire.envelopes(t)
+		if len(envs) != 1 || envs[0].Type != protocol.MsgError {
+			t.Fatalf("%s: got %+v, want one error", tunnelID, envs)
+		}
+		var e protocol.ErrorPayload
+		if err := json.Unmarshal(envs[0].Payload, &e); err != nil {
+			t.Fatal(err)
+		}
+		return e.Message
+	}
+
+	// The exporter is offline, so peer-to-peer is unavailable.
+	if got := refusal("strict", false); got != directOnlyReason {
+		t.Fatalf("direct-only, peer-to-peer unavailable: %q", got)
+	}
+	// No server is connected either, so the relayed path answers for itself.
+	if got := refusal("loose", false); !strings.HasPrefix(got, "no server available") {
+		t.Fatalf("a direct tunnel did not fall back to relayed: %q", got)
+	}
+
+	exporter, exporterWire := newTestConn("exporter", protocol.RoleClient)
+	exporter.peerToPeer = true
+	s.hub.add(exporter)
+	if got := refusal("strict", true); got != directOnlyReason {
+		t.Fatalf("direct-only, force_relay: %q", got)
+	}
+	if got := refusal("loose", true); !strings.HasPrefix(got, "no server available") {
+		t.Fatalf("a direct tunnel with force_relay did not fall back to relayed: %q", got)
+	}
+	if envs := exporterWire.envelopes(t); len(envs) != 0 {
+		t.Fatalf("force_relay still offered the exporter a session: %+v", envs)
 	}
 }

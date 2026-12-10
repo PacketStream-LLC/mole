@@ -105,11 +105,15 @@ func New(cfg config.TowerConfig, opts ...Option) (*Server, error) {
 	}
 
 	// The external URL is advertised for agents to dial, so a bad one fails here.
-	normalized, err := normalizeExternalURL(cfg.ExternalURL)
+	normalized, err := normalizeURL("external_url", cfg.ExternalURL)
 	if err != nil {
 		return nil, err
 	}
 	cfg.ExternalURL = normalized
+	// The console URL is handed to people's browsers, so a bad one fails here too.
+	if cfg.ConsoleURL, err = normalizeURL("console_url", cfg.ConsoleURL); err != nil {
+		return nil, err
+	}
 
 	db, err := openDB(cfg.Database)
 	if err != nil {
@@ -186,28 +190,28 @@ func New(cfg config.TowerConfig, opts ...Option) (*Server, error) {
 	return s, nil
 }
 
-// normalizeExternalURL validates the external URL and strips a trailing slash. Empty
-// means not configured: the UI then uses the origin the browser used.
-func normalizeExternalURL(raw string) (string, error) {
+// normalizeURL validates a URL this tower advertises (the setting called name) and strips
+// a trailing slash. Empty means not configured.
+func normalizeURL(name, raw string) (string, error) {
 	trimmed := strings.TrimSpace(raw)
 	if trimmed == "" {
 		return "", nil
 	}
 	u, err := url.Parse(trimmed)
 	if err != nil {
-		return "", fmt.Errorf("tower: external_url %q is not a valid URL: %w", raw, err)
+		return "", fmt.Errorf("tower: %s %q is not a valid URL: %w", name, raw, err)
 	}
 	if u.Scheme != "http" && u.Scheme != "https" {
-		return "", fmt.Errorf("tower: external_url %q needs an http:// or https:// scheme, "+
-			"because it is the address agents dial (e.g. https://tower.example.com)", raw)
+		return "", fmt.Errorf("tower: %s %q needs an http:// or https:// scheme "+
+			"(e.g. https://tower.example.com)", name, raw)
 	}
 	if u.Host == "" {
-		return "", fmt.Errorf("tower: external_url %q names no host", raw)
+		return "", fmt.Errorf("tower: %s %q names no host", name, raw)
 	}
 	// A bind address such as 0.0.0.0:8080 reaches nothing from elsewhere.
 	if host := u.Hostname(); host == "" || host == "0.0.0.0" || host == "::" {
-		return "", fmt.Errorf("tower: external_url %q is a bind address, not a routable one: "+
-			"it must name the host agents actually reach this tower at", raw)
+		return "", fmt.Errorf("tower: %s %q is a bind address, not a routable one: "+
+			"it must name the host it is actually reached at", name, raw)
 	}
 	u.Path = strings.TrimRight(u.Path, "/")
 	return u.String(), nil

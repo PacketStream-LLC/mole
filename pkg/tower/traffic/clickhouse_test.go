@@ -1,8 +1,12 @@
 package traffic
 
 import (
+	"errors"
+	"fmt"
 	"strings"
 	"testing"
+
+	"github.com/ClickHouse/clickhouse-go/v2"
 )
 
 func testGenerator() *ClickHouseDDLGenerator {
@@ -94,5 +98,17 @@ func TestClickHouseTeardownDDL(t *testing.T) {
 	}
 	if purge := SplitStatements(g.GenerateTeardown(true)); len(purge) != 7 {
 		t.Fatalf("purge dropped %d objects, want 7", len(purge))
+	}
+}
+
+func TestUnprovisionedIsOnlyAMissingOrUnreadableSchema(t *testing.T) {
+	for code, want := range map[int32]bool{60: true, 81: true, 497: true, 62: false, 516: false} {
+		err := fmt.Errorf("query: %w", &clickhouse.Exception{Code: code})
+		if got := unprovisioned(err); got != want {
+			t.Errorf("code %d: got %t, want %t", code, got, want)
+		}
+	}
+	if unprovisioned(errors.New("connection refused")) {
+		t.Error("a connection failure is not an unprovisioned schema")
 	}
 }

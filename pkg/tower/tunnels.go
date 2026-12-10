@@ -28,6 +28,12 @@ func checkProxyProtocol(v protocol.ProxyProtocolVersion) error {
 	return huma.Error400BadRequest("proxy_protocol must be \"v1\", \"v2\" or empty")
 }
 
+// errDirectOnlyNeedsDirect refuses direct_only on a tunnel that has no peer-to-peer path.
+func errDirectOnlyNeedsDirect() error {
+	return huma.Error400BadRequest("direct_only needs mode \"direct\": a relayed tunnel " +
+		"has no peer-to-peer path to insist on")
+}
+
 // resolveMode validates a tunnel mode and defaults an empty one to relayed. With the
 // relayed path disabled the default is direct and an explicit "relayed" is refused
 // here, so the refusal does not land on a consumer later.
@@ -189,6 +195,9 @@ func (s *Server) handleCreateTunnel(ctx context.Context, in *createTunnelInput) 
 	if err := checkProxyProtocol(in.Body.ProxyProtocol); err != nil {
 		return nil, err
 	}
+	if in.Body.DirectOnly && mode != protocol.ModeDirect {
+		return nil, errDirectOnlyNeedsDirect()
+	}
 
 	// The name is how an operator refers to a tunnel (`mole tunnel remove <name>`), so
 	// it is unique within a client.
@@ -215,6 +224,7 @@ func (s *Server) handleCreateTunnel(ctx context.Context, in *createTunnelInput) 
 		Mode:     mode,
 
 		ProxyProtocol: in.Body.ProxyProtocol,
+		DirectOnly:    in.Body.DirectOnly,
 	}
 	if err := s.db.WithContext(ctx).Create(&tun).Error; err != nil {
 		return nil, tunnelWriteError("create tunnel", name, err)
@@ -271,6 +281,7 @@ func (s *Server) handleUpdateTunnel(ctx context.Context, in *updateTunnelInput) 
 	}
 
 	updates := map[string]any{}
+	mode := tun.Mode
 	if in.Body.Name != nil {
 		name := strings.TrimSpace(*in.Body.Name)
 		if name == "" {
@@ -296,11 +307,22 @@ func (s *Server) handleUpdateTunnel(ctx context.Context, in *updateTunnelInput) 
 		updates["target"] = *in.Body.Target
 	}
 	if in.Body.Mode != nil {
-		mode, err := s.resolveMode(*in.Body.Mode)
+		resolved, err := s.resolveMode(*in.Body.Mode)
 		if err != nil {
 			return nil, err
 		}
+		mode = resolved
 		updates["mode"] = mode
+		// A relayed tunnel has nothing to be direct-only about.
+		if mode != protocol.ModeDirect && tun.DirectOnly {
+			updates["direct_only"] = false
+		}
+	}
+	if in.Body.DirectOnly != nil {
+		if *in.Body.DirectOnly && mode != protocol.ModeDirect {
+			return nil, errDirectOnlyNeedsDirect()
+		}
+		updates["direct_only"] = *in.Body.DirectOnly
 	}
 	if in.Body.ProxyProtocol != nil {
 		if err := checkProxyProtocol(*in.Body.ProxyProtocol); err != nil {
@@ -367,6 +389,6 @@ func (s *Server) assignmentFor(ctx context.Context, db *gorm.DB, clientID string
 func tunnelDetail(t model.Tunnel) protocol.TunnelDetail {
 	return protocol.TunnelDetail{
 		ID: t.ID, Name: t.Name, ClientID: t.ClientID, Target: t.Target, Mode: t.Mode,
-		ProxyProtocol: t.ProxyProtocol,
+		ProxyProtocol: t.ProxyProtocol, DirectOnly: t.DirectOnly,
 	}
 }

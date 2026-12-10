@@ -2,7 +2,12 @@
 
 mole is four parts. A tunnel is either `relayed`, where a server carries its traffic, or
 peer to peer over WebRTC, where the two clients talk directly and the tower only sets the
-session up.
+session up. A peer-to-peer (`direct`) tunnel falls back to `relayed` when the two ends
+cannot reach each other, unless it is set direct-only, with
+`mole tunnel add --mode direct --direct-only` or `direct_only` in the API: then the
+connection is refused instead. Turning it on applies to connections made from then on: one
+that is already relayed stays so until it closes, and its consumer may open more for up to
+30 seconds.
 
 | Part | What it does |
 | --- | --- |
@@ -12,3 +17,8 @@ session up.
 | Web UI | The management console, served by the tower. |
 
 The tower and the server are one binary, `mole-server`; the client is `mole`.
+
+A tower whose people manage tunnels somewhere else, such as a product's own portal, names
+that place with `console_url` (`MOLE_TOWER_CONSOLE_URL`). The clients then open it instead
+of the tower's web UI. A tower built without the web UI and with no `console_url` tells
+them there is no console, and they offer none.

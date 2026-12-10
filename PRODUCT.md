@@ -68,6 +68,8 @@ A Tunnel has a mode:
 
 - **`relayed`:** traffic travels through a Server.
 - **`direct`:** the peers connect directly and the Tunnel is exported over P2P.
+  It falls back to `relayed` when P2P cannot be set up, unless the Tunnel is
+  direct-only: then the connection is refused.
 
 ## Clients
 

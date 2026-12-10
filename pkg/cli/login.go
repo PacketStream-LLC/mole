@@ -11,9 +11,11 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -744,10 +746,71 @@ func newLogoutCmd() *cobra.Command {
 	return cmd
 }
 
+// whoamiJSON is `mole whoami --json`: what the text lines say, for a program to read.
+type whoamiJSON struct {
+	Tower    string `json:"tower"`
+	Provider string `json:"provider"`
+	User     string `json:"user,omitempty"`
+	Name     string `json:"name,omitempty"`
+	Username string `json:"username,omitempty"`
+	// Inputs are the sign-in inputs the tower can name, by input name: "project": "Acme".
+	Inputs  map[string]string `json:"inputs,omitempty"`
+	Console string            `json:"console,omitempty"`
+	Owner   string            `json:"owner,omitempty"`
+	Admin   bool              `json:"admin"`
+}
+
+// inputNames is what the sign-in inputs were answered with, by name ("project": "Acme"),
+// for the inputs whose choices the tower lists. An id alone says nothing to a person; an
+// input the tower cannot name is left out.
+func inputNames(ctx context.Context, rest *towerclient.REST, headers map[string]string) map[string]string {
+	if len(headers) == 0 {
+		return nil
+	}
+	resp, err := rest.ClientAuthMethods(ctx)
+	if err != nil {
+		return nil
+	}
+	names := map[string]string{}
+	for _, m := range resp.Methods {
+		for _, in := range m.RequestInputs {
+			name := strings.ToLower(inputName(in))
+			value := headers[in.Header]
+			if value == "" || in.ChoicesPath == "" || names[name] != "" {
+				continue
+			}
+			choices, err := rest.InputChoices(ctx, in.ChoicesPath)
+			if err != nil {
+				continue
+			}
+			for _, c := range choices.Choices {
+				if c.Value == value {
+					names[name] = c.Label
+				}
+			}
+		}
+	}
+	return names
+}
+
+// consoleURL is the address to open in a browser to manage tunnels, from what the tower
+// says of its console: nothing from a tower that predates the field (its own address is
+// then the best guess), a path on the tower, a full URL elsewhere, or empty for none.
+func consoleURL(towerURL string, advertised *string) string {
+	if advertised == nil {
+		return towerURL
+	}
+	if strings.HasPrefix(*advertised, "/") {
+		return strings.TrimRight(towerURL, "/") + *advertised
+	}
+	return *advertised
+}
+
 func newWhoAmICmd() *cobra.Command {
 	var (
 		cfgPath  string
 		towerURL string
+		asJSON   bool
 	)
 	cmd := &cobra.Command{
 		Use:   "whoami",
@@ -783,29 +846,46 @@ func newWhoAmICmd() *cobra.Command {
 			if err != nil {
 				return fmt.Errorf("query %s: %w", cfg.TowerURL, err)
 			}
-			out := cmd.OutOrStdout()
-			fmt.Fprintf(out, "tower:    %s\n", cfg.TowerURL)
-			fmt.Fprintf(out, "provider: %s\n", info.Provider)
-			if info.UserID != "" {
-				fmt.Fprintf(out, "user:     %s\n", info.UserID)
+			who := whoamiJSON{
+				Tower:    cfg.TowerURL,
+				Provider: info.Provider,
+				User:     info.UserID,
+				Console:  consoleURL(cfg.TowerURL, info.ConsoleURL),
+				Owner:    info.OwnerID,
+				Admin:    info.Admin,
 			}
 			// Who that is to a person, when the provider knows.
 			if p := info.Profile; p != nil {
-				if p.DisplayName != "" {
-					fmt.Fprintf(out, "name:     %s\n", p.DisplayName)
-				}
-				if p.Username != "" {
-					fmt.Fprintf(out, "username: %s\n", p.Username)
+				who.Name, who.Username = p.DisplayName, p.Username
+			}
+			if s := loadSession(cfg.TowerURL); s != nil {
+				who.Inputs = inputNames(ctx, towerclient.NewREST(cfg.TowerURL, clientAuthorizer(cfg)), s.headers())
+			}
+			out := cmd.OutOrStdout()
+			if asJSON {
+				return json.NewEncoder(out).Encode(who)
+			}
+			line := func(key, value string) {
+				if value != "" {
+					fmt.Fprintf(out, "%-9s %s\n", key+":", value)
 				}
 			}
-			if info.OwnerID != "" {
-				fmt.Fprintf(out, "owner:    %s\n", info.OwnerID)
+			line("tower", who.Tower)
+			line("provider", who.Provider)
+			line("user", who.User)
+			line("name", who.Name)
+			line("username", who.Username)
+			for _, name := range slices.Sorted(maps.Keys(who.Inputs)) {
+				line(name, who.Inputs[name])
 			}
-			fmt.Fprintf(out, "admin:    %t\n", info.Admin)
+			line("console", who.Console)
+			line("owner", who.Owner)
+			fmt.Fprintf(out, "admin:    %t\n", who.Admin)
 			return nil
 		},
 	}
 	cmd.Flags().StringVar(&cfgPath, "config", "", config.ConfigPathHelp(config.ClientConfigFile))
 	cmd.Flags().StringVar(&towerURL, "tower", "", "tower base URL")
+	cmd.Flags().BoolVar(&asJSON, "json", false, "print it as JSON")
 	return cmd
 }

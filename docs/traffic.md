@@ -174,6 +174,8 @@ counted twice.
 | `traffic.clickhouse.user` / `password` | `MOLE_TOWER_TRAFFIC_CLICKHOUSE_USER` / `_PASSWORD` |
 
 - Without `clickhouse.hosts`, traffic is still streamed but `/v1/traffic` answers 501.
+- If the schema is missing or the tower's user may not read it, `/v1/traffic` answers
+  with no traffic and the tower logs `clickhouse is not provisioned` on each query.
 - The tower starts even if ClickHouse is down. It only connects when a query arrives.
 
 ### Verify

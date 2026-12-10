@@ -29,7 +29,7 @@ func newTunnelCmd() *cobra.Command {
 			"without restarting, and a tunnel added while nothing is running is served as " +
 			"soon as it starts.",
 	}
-	cmd.AddCommand(newTunnelAddCmd(), newTunnelRemoveCmd(), newTunnelListCmd())
+	cmd.AddCommand(newTunnelAddCmd(), newTunnelEditCmd(), newTunnelRemoveCmd(), newTunnelListCmd())
 	return cmd
 }
 
@@ -43,6 +43,15 @@ type tunnelJSON struct {
 	Target        string                        `json:"target,omitempty"`
 	Mode          protocol.TunnelMode           `json:"mode"`
 	ProxyProtocol protocol.ProxyProtocolVersion `json:"proxy_protocol,omitempty"`
+	DirectOnly    bool                          `json:"direct_only,omitempty"`
+}
+
+// modeLabel is a tunnel's mode as the human-readable output shows it.
+func modeLabel(mode protocol.TunnelMode, directOnly bool) string {
+	if directOnly {
+		return mode + ", no relay"
+	}
+	return mode
 }
 
 // tunnelsJSON is what both lists print under --json. ClientID is this machine's
@@ -80,7 +89,7 @@ func writeTunnelsJSON(ctx context.Context, out io.Writer, rest *towerclient.REST
 		if want != "" && t.ClientID != want {
 			continue
 		}
-		row := tunnelJSON{ID: t.ID, Name: t.Name, ClientID: t.ClientID, ClientName: names[t.ClientID], Mode: t.Mode}
+		row := tunnelJSON{ID: t.ID, Name: t.Name, ClientID: t.ClientID, ClientName: names[t.ClientID], Mode: t.Mode, DirectOnly: t.DirectOnly}
 		if mine {
 			// A tunnel the caller reaches but may not manage keeps its target to itself; a tower that fails is an error.
 			d, err := rest.GetTunnelConfig(ctx, t.ID)
@@ -147,6 +156,7 @@ func newTunnelAddCmd() *cobra.Command {
 		mode          string
 		clientID      string
 		proxyProtocol string
+		directOnly    bool
 		asJSON        bool
 	)
 	cmd := &cobra.Command{
@@ -164,6 +174,8 @@ func newTunnelAddCmd() *cobra.Command {
 	cmd.Flags().StringVar(&clientID, "client", "", "client to define it on (defaults to this one)")
 	cmd.Flags().StringVar(&proxyProtocol, "proxy-protocol", "",
 		"send the target a PROXY protocol header carrying the end user's address: \"v1\" or \"v2\" (default none)")
+	cmd.Flags().BoolVar(&directOnly, "direct-only", false,
+		"with --mode direct: refuse a connection rather than relay it when peer-to-peer cannot be set up")
 	cmd.Flags().BoolVar(&asJSON, "json", false, "print the tunnel as JSON")
 	cmd.RunE = func(cmd *cobra.Command, args []string) error {
 		cfg, err := resolve()
@@ -189,6 +201,7 @@ func newTunnelAddCmd() *cobra.Command {
 			Mode:     mode,
 
 			ProxyProtocol: proxyProtocol,
+			DirectOnly:    directOnly,
 		})
 		if err != nil {
 			return err
@@ -197,9 +210,85 @@ func newTunnelAddCmd() *cobra.Command {
 		if asJSON {
 			return json.NewEncoder(out).Encode(tun)
 		}
-		fmt.Fprintf(out, "added tunnel %s (%s -> %s, %s)\n", tun.ID, tun.Name, tun.Target, tun.Mode)
+		fmt.Fprintf(out, "added tunnel %s (%s -> %s, %s)\n", tun.ID, tun.Name, tun.Target, modeLabel(tun.Mode, tun.DirectOnly))
 		fmt.Fprintln(cmd.ErrOrStderr(),
 			"A running client picks this up immediately; otherwise it is served when one starts.")
+		return nil
+	}
+	return cmd
+}
+
+func newTunnelEditCmd() *cobra.Command {
+	var (
+		name          string
+		target        string
+		mode          string
+		clientID      string
+		proxyProtocol string
+		directOnly    bool
+		asJSON        bool
+	)
+	cmd := &cobra.Command{
+		Use:   "edit <name-or-id>",
+		Short: "Change a tunnel's name, target, mode, PROXY protocol or relayed fallback",
+		Long: "Change a tunnel in place: it keeps its id, so whoever connects to it does not " +
+			"have to be told. Only the flags given are changed.",
+		Args: cobra.ExactArgs(1),
+	}
+	resolve := clientFlags(cmd)
+	cmd.Flags().StringVar(&name, "name", "", "new name")
+	cmd.Flags().StringVar(&target, "target", "", "new target, e.g. 127.0.0.1:8080 or just 8080 for localhost")
+	cmd.Flags().StringVar(&mode, "mode", "", "\"relayed\" or \"direct\" for peer-to-peer")
+	cmd.Flags().StringVar(&clientID, "client", "", "client the tunnel belongs to (defaults to this one)")
+	cmd.Flags().StringVar(&proxyProtocol, "proxy-protocol", "", "\"v1\" or \"v2\"; empty turns the header off")
+	cmd.Flags().BoolVar(&directOnly, "direct-only", false,
+		"for a direct tunnel: refuse a connection rather than relay it when peer-to-peer cannot be set up; --direct-only=false turns it off")
+	cmd.Flags().BoolVar(&asJSON, "json", false, "print the tunnel as JSON")
+	cmd.RunE = func(cmd *cobra.Command, args []string) error {
+		// A flag left out is left alone, which an empty value cannot say.
+		var req protocol.UpdateTunnelRequest
+		given := cmd.Flags().Changed
+		if given("name") {
+			req.Name = &name
+		}
+		if given("target") {
+			target = normalizeTarget(target)
+			req.Target = &target
+		}
+		if given("mode") {
+			m := protocol.TunnelMode(mode)
+			req.Mode = &m
+		}
+		if given("proxy-protocol") {
+			v := protocol.ProxyProtocolVersion(proxyProtocol)
+			req.ProxyProtocol = &v
+		}
+		if given("direct-only") {
+			req.DirectOnly = &directOnly
+		}
+		if req == (protocol.UpdateTunnelRequest{}) {
+			return fmt.Errorf("nothing to change: give --name, --target, --mode, --proxy-protocol or --direct-only")
+		}
+		cfg, err := resolve()
+		if err != nil {
+			return err
+		}
+		ctx := cmd.Context()
+		rest := tunnelREST(cmd, cfg)
+
+		id, err := resolveTunnelRef(ctx, rest, cfg, clientID, args[0])
+		if err != nil {
+			return err
+		}
+		tun, err := rest.UpdateTunnel(ctx, id, req)
+		if err != nil {
+			return err
+		}
+		out := cmd.OutOrStdout()
+		if asJSON {
+			return json.NewEncoder(out).Encode(tun)
+		}
+		fmt.Fprintf(out, "changed tunnel %s (%s -> %s, %s)\n", tun.ID, tun.Name, tun.Target, modeLabel(tun.Mode, tun.DirectOnly))
 		return nil
 	}
 	return cmd
@@ -283,7 +372,7 @@ func newTunnelListCmd() *cobra.Command {
 			}
 			// No target column: the tower does not disclose where a tunnel points in
 			// the consumer's view.
-			fmt.Fprintf(out, "%s\t%s\t[%s]\n", t.ID, t.Name, t.Mode)
+			fmt.Fprintf(out, "%s\t%s\t[%s]\n", t.ID, t.Name, modeLabel(t.Mode, t.DirectOnly))
 			shown++
 		}
 		if shown == 0 {

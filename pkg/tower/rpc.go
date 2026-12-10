@@ -399,6 +399,11 @@ func (s *Server) handleBrokerRequest(ctx context.Context, req *rpcConn, env prot
 		s.brokerPeerToPeer(ctx, req, env, tunnel) {
 		return
 	}
+	// The tunnel's owner chose no path over the relayed one.
+	if tunnel.Mode == protocol.ModeDirect && tunnel.DirectOnly {
+		s.sendError(req, env.ID, directOnlyReason)
+		return
+	}
 	// With relay disabled there is no fallback. A relayed tunnel is never promoted to
 	// peer-to-peer: ICE would disclose each end's address to the other. See
 	// config.TowerConfig.DisableRelay.
@@ -408,6 +413,9 @@ func (s *Server) handleBrokerRequest(ctx context.Context, req *rpcConn, env prot
 	}
 	s.brokerRelayed(ctx, req, env, tunnel)
 }
+
+const directOnlyReason = "peer-to-peer could not be negotiated and this tunnel does " +
+	"not fall back to relayed"
 
 // A relayed tunnel has no path at all; a direct one only lost its fallback.
 func relayDisabledReason(mode protocol.TunnelMode) string {

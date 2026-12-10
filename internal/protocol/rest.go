@@ -81,6 +81,9 @@ type TunnelInfo struct {
 	Name     string     `json:"name"`
 	ClientID string     `json:"client_id"`
 	Mode     TunnelMode `json:"mode"`
+	// DirectOnly means a "direct" tunnel that is refused rather than relayed when
+	// peer-to-peer cannot be negotiated.
+	DirectOnly bool `json:"direct_only,omitempty"`
 }
 
 // TunnelAssignment is a tunnel as told to the client that serves it, so it
@@ -122,6 +125,9 @@ type CreateTunnelRequest struct {
 	// ProxyProtocol is "v1" or "v2" to send the target a PROXY protocol header with
 	// the end user's address. The target must expect one if set.
 	ProxyProtocol ProxyProtocolVersion `json:"proxy_protocol,omitempty" enum:",v1,v2"`
+	// DirectOnly refuses a session rather than falling back to relayed when peer-to-peer
+	// cannot be negotiated. Only a "direct" tunnel takes it.
+	DirectOnly bool `json:"direct_only,omitempty"`
 }
 
 // UpdateTunnelRequest edits a tunnel. An omitted field is left as it is.
@@ -131,6 +137,9 @@ type UpdateTunnelRequest struct {
 	Mode   *TunnelMode `json:"mode,omitempty"`
 	// ProxyProtocol set to "" turns the header off.
 	ProxyProtocol *ProxyProtocolVersion `json:"proxy_protocol,omitempty" enum:",v1,v2"`
+	// DirectOnly needs the tunnel to be "direct". Changing the mode to "relayed" turns
+	// it off.
+	DirectOnly *bool `json:"direct_only,omitempty"`
 }
 
 // TunnelDetail is a tunnel as shown to whoever may manage it, so it carries the
@@ -142,6 +151,7 @@ type TunnelDetail struct {
 	Target        string               `json:"target"`
 	Mode          TunnelMode           `json:"mode"`
 	ProxyProtocol ProxyProtocolVersion `json:"proxy_protocol,omitempty"`
+	DirectOnly    bool                 `json:"direct_only,omitempty"`
 }
 
 type TunnelOwnership struct {
@@ -343,6 +353,11 @@ type TowerInfoResponse struct {
 	// ExternalURL is the address agents reach this tower at, the value to give
 	// --tower. Empty when not configured; fall back to the origin in use.
 	ExternalURL string `json:"external_url,omitempty"`
+	// ConsoleURL is where people manage their tunnels in a browser: the configured
+	// console_url, else "/ui/" on this tower when it serves its own console, else empty
+	// when there is none to open. A tower from before this field leaves it out (nil),
+	// and its own address is the best guess.
+	ConsoleURL *string `json:"console_url"`
 	// AvailableProviders lists every provider compiled into this binary.
 	AvailableProviders []string `json:"available_providers"`
 	OwnerID            string   `json:"owner_id,omitempty"`

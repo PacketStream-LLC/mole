@@ -46,6 +46,10 @@ type TowerConfig struct {
 	// "https://tower.example.com". It is what `mole login --tower` is given. Empty falls
 	// back to the origin the browser loaded the UI from.
 	ExternalURL string `json:"external_url" env:"MOLE_TOWER_EXTERNAL_URL"`
+	// ConsoleURL is where people manage their tunnels in a browser when that is not this
+	// tower's own console, e.g. a product's portal. The clients open it instead. Empty
+	// points them at the tower's console, when the binary carries one.
+	ConsoleURL string `json:"console_url,omitempty" env:"MOLE_TOWER_CONSOLE_URL"`
 	// BootstrapAdmin and BootstrapAdminPassword seed an admin account for the "local"
 	// provider on first run. An existing account is left untouched. Prefer `mole-server
 	// users add` afterwards: a password in config or the environment is easier to leak.

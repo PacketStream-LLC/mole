@@ -3,10 +3,15 @@ package cli
 import (
 	"bufio"
 	"bytes"
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 
 	"github.com/PacketStream-LLC/mole/internal/protocol"
+	"github.com/PacketStream-LLC/mole/internal/towerclient"
 )
 
 // Not parallel: loginAsker is the process's one asker.
@@ -37,5 +42,45 @@ func TestAskJSONAsksOnStdoutAndReadsAnswersFromStdin(t *testing.T) {
 	}
 	if _, err := readUsername(""); err == nil {
 		t.Fatal("a closed stdin was taken for an answer")
+	}
+}
+
+func TestInputNamesUseTheChoiceLabel(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/v1/client-auth/methods":
+			_ = json.NewEncoder(w).Encode(protocol.AuthMethodsResponse{Methods: []protocol.AuthMethod{{
+				RequestInputs: []protocol.AuthRequestInput{{Header: "PS-Project-Id", Name: "Project", ChoicesPath: "/choices"}},
+			}}})
+		case "/choices":
+			_ = json.NewEncoder(w).Encode(protocol.AuthInputChoicesResponse{Choices: []protocol.AuthInputChoice{
+				{Value: "p1", Label: "Other"}, {Value: "p2", Label: "Acme"},
+			}})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	got := inputNames(context.Background(), towerclient.NewREST(srv.URL, nil), map[string]string{"PS-Project-Id": "p2"})
+	if len(got) != 1 || got["project"] != "Acme" {
+		t.Fatalf("got %v", got)
+	}
+}
+
+func TestConsoleURLFollowsWhatTheTowerAdvertises(t *testing.T) {
+	s := func(v string) *string { return &v }
+	for _, c := range []struct {
+		advertised *string
+		want       string
+	}{
+		{nil, "https://tower.example.com"},                              // a tower from before the field
+		{s("/ui/"), "https://tower.example.com/ui/"},                    // the tower's own console
+		{s("https://portal.example.com"), "https://portal.example.com"}, // a console elsewhere
+		{s(""), ""}, // no console at all
+	} {
+		if got := consoleURL("https://tower.example.com", c.advertised); got != c.want {
+			t.Errorf("consoleURL(%v) = %q, want %q", c.advertised, got, c.want)
+		}
 	}
 }

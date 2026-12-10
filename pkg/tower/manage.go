@@ -16,6 +16,7 @@ import (
 	"github.com/PacketStream-LLC/mole/internal/protocol"
 	"github.com/PacketStream-LLC/mole/pkg/auth"
 	"github.com/PacketStream-LLC/mole/pkg/ownership"
+	"github.com/PacketStream-LLC/mole/pkg/tower/webui"
 	"github.com/danielgtaylor/huma/v2"
 	"gorm.io/gorm"
 )
@@ -110,6 +111,7 @@ func (s *Server) handleTowerInfo(ctx context.Context, _ *struct{}) (*towerInfoOu
 	return &towerInfoOutput{Body: protocol.TowerInfoResponse{
 		Provider:           s.activeProvider,
 		ExternalURL:        s.cfg.ExternalURL,
+		ConsoleURL:         s.consoleURL(),
 		AvailableProviders: auth.Providers(),
 		OwnerID:            p.OwnerID,
 		UserID:             p.UserID,
@@ -490,4 +492,14 @@ func applyPage(q *gorm.DB, limit, offset int) *gorm.DB {
 		q = q.Offset(offset)
 	}
 	return q
+}
+
+// consoleURL is where this tower sends people to manage tunnels in a browser: the
+// configured place, else its own console when the binary carries one, else nowhere.
+func (s *Server) consoleURL() *string {
+	console := s.cfg.ConsoleURL
+	if console == "" && webui.Enabled() {
+		console = uiMount + "/"
+	}
+	return &console
 }

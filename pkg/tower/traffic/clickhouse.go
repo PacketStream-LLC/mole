@@ -3,12 +3,15 @@ package traffic
 import (
 	"context"
 	"crypto/tls"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
 
 	"github.com/ClickHouse/clickhouse-go/v2"
 	"github.com/ClickHouse/clickhouse-go/v2/lib/driver"
+
+	"github.com/PacketStream-LLC/mole/internal/logs"
 )
 
 // ClickHouse layout for traffic consumed from Kafka: every statement ON CLUSTER,
@@ -439,6 +442,13 @@ func (c *ClickHouse) Query(ctx context.Context, q Query) ([]Row, error) {
 	// rather than IN.
 	rows, err := c.conn.Query(ctx, sql, args...)
 	if err != nil {
+		if unprovisioned(err) {
+			// shortcut: a missing or unreadable schema answers as no traffic, so a tower
+			// deployed before `clickhouse-provision` and its grants does not fail every
+			// query; remove once deployments are known to be provisioned.
+			logs.Warnf("traffic: clickhouse is not provisioned for this tower, answering no traffic: %v", err)
+			return nil, nil
+		}
 		return nil, err
 	}
 	defer rows.Close()
@@ -477,3 +487,10 @@ func (c *ClickHouse) Query(ctx context.Context, q Query) ([]Row, error) {
 
 // Close disconnects.
 func (c *ClickHouse) Close() error { return c.conn.Close() }
+
+// unprovisioned reports whether err is ClickHouse saying the database or table is not
+// there (81, 60) or that this user may not read it (497).
+func unprovisioned(err error) bool {
+	var ex *clickhouse.Exception
+	return errors.As(err, &ex) && (ex.Code == 60 || ex.Code == 81 || ex.Code == 497)
+}

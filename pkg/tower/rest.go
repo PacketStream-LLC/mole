@@ -329,7 +329,7 @@ func (s *Server) handleListTunnels(ctx context.Context, in *listTunnelsInput) (*
 	}
 
 	for _, t := range tunnels {
-		out.Tunnels = append(out.Tunnels, protocol.TunnelInfo{ID: t.ID, Name: t.Name, ClientID: t.ClientID, Mode: t.Mode})
+		out.Tunnels = append(out.Tunnels, protocol.TunnelInfo{ID: t.ID, Name: t.Name, ClientID: t.ClientID, Mode: t.Mode, DirectOnly: t.DirectOnly})
 	}
 	return &listTunnelsOutput{Body: out}, nil
 }
@@ -365,6 +365,8 @@ func (s *Server) handleGetTunnel(ctx context.Context, in *getTunnelInput) (*getT
 		Name:     tunnel.Name,
 		ClientID: tunnel.ClientID,
 		Mode:     tunnel.Mode,
+
+		DirectOnly: tunnel.DirectOnly,
 	}}, nil
 }
 
