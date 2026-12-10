@@ -1,44 +1,36 @@
 import SwiftUI
 
-/// Settings' Tunnels tab: what this Mac serves, what else its sign-in reaches, and adding and removing.
+/// Settings' Tunnels tab: the machines of the project on the left, the selected one's tunnels on the right.
+/// This Mac's are added and removed here; another machine's can be bound to a port or a socket on this Mac.
 struct TunnelSettings: View {
-    private enum Tunnels { case mine, tower }
+    /// The list's row for this Mac, which has no client id until the tower gives it one.
+    private static let thisMac = ""
 
     @Environment(Mole.self) private var mole
-    @Environment(\.openWindow) private var openWindow
-    @State private var showing = Tunnels.mine
+    @State private var machine = TunnelSettings.thisMac
+    @State private var selected: String?
     @State private var adding = false
+    @State private var editing: Mole.TunnelList.Row?
     @State private var removing: Mole.TunnelList.Row?
     @State private var removeError = ""
+    @State private var binding: Mole.TunnelList.Row?
+    @State private var port = ""
 
     var body: some View {
-        ScrollView {
+        Group {
             if mole.signedOut {
-                Panel {
-                    PanelRow(symbol: "person.crop.circle", title: "Not signed in", subtitle: "Sign in under Account to see and add tunnels.") { EmptyView() }
+                ContentUnavailableView("Not Signed In", systemImage: "person.crop.circle", description: Text("Sign in under Account to see and add tunnels."))
+            } else if let mine = mole.mine, let reachable = mole.reachable {
+                HStack(spacing: 0) {
+                    machines(reachable).frame(width: 190)
+                    Divider()
+                    tunnels(mine, reachable)
                 }
-                .padding(20)
+            } else if mole.tunnelsError.isEmpty {
+                // Until the lists have been read there is nothing to say of them, not even that they are empty.
+                ProgressView().controlSize(.small).frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
-                VStack(alignment: .leading, spacing: 10) {
-                    Picker("Tunnels", selection: $showing) {
-                        Text("This Mac").tag(Tunnels.mine)
-                        Text("All Machines").tag(Tunnels.tower)
-                    }
-                    .pickerStyle(.segmented).labelsHidden()
-                    .help("The tunnels this Mac serves, or every tunnel in the project this Mac is signed in to")
-
-                    // Until the lists have been read there is nothing to say of them, not even that they are empty.
-                    if let mine = mole.mine, let reachable = mole.reachable {
-                        switch showing {
-                        case .mine: self.mine(mine)
-                        case .tower: tower(reachable)
-                        }
-                    } else if mole.tunnelsError.isEmpty {
-                        ProgressView().controlSize(.small).frame(maxWidth: .infinity).padding(.vertical, 12)
-                    }
-                    if !mole.tunnelsError.isEmpty { problem(mole.tunnelsError) }
-                }
-                .padding(20)
+                ContentUnavailableView("Tunnels Unavailable", systemImage: "exclamationmark.triangle", description: Text(mole.tunnelsError))
             }
         }
         .frame(minHeight: 380)
@@ -50,6 +42,7 @@ struct TunnelSettings: View {
             }
         }
         .sheet(isPresented: $adding) { AddTunnelSheet() }
+        .sheet(item: $editing) { AddTunnelSheet(editing: $0) }
         .confirmationDialog("Remove \(removing?.name ?? "")?", isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }), presenting: removing) { tunnel in
             Button("Remove", role: .destructive) { Task { removeError = await mole.removeTunnel(tunnel.id) } }
         } message: { _ in
@@ -59,94 +52,162 @@ struct TunnelSettings: View {
         } message: {
             Text(removeError)
         }
+        .alert("Bind \(binding?.name ?? "") to a Port", isPresented: Binding(get: { binding != nil }, set: { if !$0 { binding = nil } }), presenting: binding) { tunnel in
+            TextField("Port", text: $port)
+            Button("Bind") { mole.bind(tunnel.id, to: "tcp:127.0.0.1:\(port)") }
+                .disabled(!(Int(port).map { (1...65535).contains($0) } ?? false))
+            Button("Cancel", role: .cancel) {}
+        } message: { _ in
+            Text("Connections to this port on this Mac go to the tunnel, while mole is open.")
+        }
     }
 
-    /// What this Mac serves, and the way to add to it.
-    @ViewBuilder private func mine(_ list: Mole.TunnelList) -> some View {
-        let registered = !list.client_id.isEmpty
+    /// This Mac first, then every other machine that serves a tunnel in the project.
+    private func machines(_ list: Mole.TunnelList) -> some View {
+        let others = Dictionary(grouping: list.tunnels.filter { $0.client_id != list.client_id || list.client_id.isEmpty }, by: \.client_id)
+            .map { (id: $0.key, name: $0.value.first?.client_name ?? "Another machine") }
+            .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+        return List(selection: Binding(get: { machine }, set: { machine = $0 ?? Self.thisMac; selected = nil })) {
+            Label("This Mac", systemImage: "desktopcomputer").tag(Self.thisMac)
+            ForEach(others, id: \.id) { other in
+                Label(other.name, systemImage: "server.rack").tag(other.id)
+            }
+        }
+    }
+
+    /// The selected machine's tunnels, and under them what can be done: add and remove for this Mac's.
+    @ViewBuilder private func tunnels(_ mine: Mole.TunnelList, _ reachable: Mole.TunnelList) -> some View {
+        let own = machine == Self.thisMac
+        let registered = !mine.client_id.isEmpty
         // Before the tower has given this Mac an id the CLI lists everything reachable: none of it is known to be this Mac's.
-        let rows = registered ? list.tunnels : []
-        Panel {
-            if !registered, mole.serving {
-                PanelRow(symbol: "desktopcomputer", title: "Waiting for the tower to register this Mac", subtitle: "Tunnels can be added to it once it has.") { EmptyView() }
-            } else if !registered {
-                PanelRow(symbol: "desktopcomputer", title: "This Mac is not on the tower yet", subtitle: "Start serving once: the tower then knows this Mac, and tunnels can be added to it.") {
-                    Button("Start") { mole.serving = true }
-                }
-            } else if rows.isEmpty {
-                PanelRow(symbol: "arrow.left.arrow.right", title: "No tunnels on this Mac", subtitle: "Add one to make a port on this Mac, or something it reaches, available through the tower.") { EmptyView() }
-            }
-            ForEach(Array(rows.enumerated()), id: \.element.id) { i, tunnel in
-                if i > 0 { PanelDivider() }
-                PanelRow(symbol: "arrow.left.arrow.right", title: tunnel.name, subtitle: [tunnel.target, tunnel.mode.capitalized, tunnel.proxy_protocol.map { "PROXY \($0)" }].compactMap { $0 }.joined(separator: " · "), tint: mole.daemon == .running ? .green : .secondary) {
-                    actions(tunnel, removable: true)
+        let rows = own ? (registered ? mine.tunnels : []) : reachable.tunnels.filter { $0.client_id == machine }
+        VStack(spacing: 0) {
+            List(selection: $selected) {
+                ForEach(rows) { tunnel in
+                    row(tunnel, own: own).tag(tunnel.id)
                 }
             }
-        }
-        // At the group's foot, as System Settings puts its add buttons.
-        HStack {
-            Spacer()
-            Button("Add Tunnel…") { adding = true }.disabled(!registered)
-        }
-    }
-
-    /// Every tunnel this sign-in reaches, and the machine each is on.
-    @ViewBuilder private func tower(_ list: Mole.TunnelList) -> some View {
-        Panel {
-            if list.tunnels.isEmpty {
-                PanelRow(symbol: "server.rack", title: "No tunnels in this project", subtitle: "Only the project this Mac signed in to shows here. Add one under This Mac, or sign in again to pick another project.") {
-                    Button("Sign In Again…") {
-                        Setup.done = false
-                        openWindow(id: Setup.windowID)
+            // A right click acts on the row under it; a double click edits, as lists on the Mac do.
+            .contextMenu(forSelectionType: String.self) { ids in
+                if let tunnel = rows.first(where: { ids.contains($0.id) }) { menu(tunnel, own: own) }
+            } primaryAction: { ids in
+                if own { editing = rows.first { ids.contains($0.id) } }
+            }
+            .overlay {
+                if own, !registered {
+                    ContentUnavailableView {
+                        Label("This Mac Is Not on the Tower Yet", systemImage: "desktopcomputer")
+                    } description: {
+                        Text(mole.serving ? "Waiting for the tower to register it." : "Start serving once: tunnels can be added after that.")
+                    } actions: {
+                        if !mole.serving { Button("Start") { mole.serving = true } }
                     }
+                } else if rows.isEmpty {
+                    ContentUnavailableView("No Tunnels", systemImage: "arrow.left.arrow.right", description: Text(own ? "Add one to make a port on this Mac, or something it reaches, available through the tower." : "This machine serves none any more."))
                 }
             }
-            ForEach(Array(list.tunnels.enumerated()), id: \.element.id) { i, tunnel in
-                let own = !tunnel.client_id.isEmpty && tunnel.client_id == list.client_id
-                if i > 0 { PanelDivider() }
-                PanelRow(symbol: own ? "desktopcomputer" : "server.rack", title: tunnel.name, subtitle: "\(own ? "This Mac" : tunnel.client_name ?? "Another machine") · \(tunnel.mode.capitalized)") {
-                    actions(tunnel, removable: own)
+            Divider()
+            // Under the list, as System Settings puts its add and remove.
+            HStack(spacing: 12) {
+                if own {
+                    Button { adding = true } label: { Image(systemName: "plus") }
+                        .disabled(!registered).help("Add a tunnel").accessibilityLabel("Add Tunnel")
+                    Button { removing = rows.first { $0.id == selected } } label: { Image(systemName: "minus") }
+                        .disabled(selected == nil).help("Remove the selected tunnel").accessibilityLabel("Remove Tunnel")
+                }
+                Spacer()
+                if let tunnel = rows.first(where: { $0.id == selected }) {
+                    Menu { menu(tunnel, own: own) } label: { Image(systemName: "ellipsis.circle") }
+                        .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+                        .accessibilityLabel("Actions for \(tunnel.name)")
                 }
             }
+            .buttonStyle(.borderless)
+            .padding(.horizontal, 12).padding(.vertical, 8)
         }
     }
 
-    /// What can be done with a tunnel; using one stays the CLI's, so its command is handed over.
-    private func actions(_ tunnel: Mole.TunnelList.Row, removable: Bool) -> some View {
-        Menu {
-            Button("Copy ID") { copy(tunnel.id) }
-            Button("Copy Connect Command") { copy("mole connect \(tunnel.id)") }
-            if removable {
-                Divider()
-                Button("Remove…", role: .destructive) { removing = tunnel }
+    private func row(_ tunnel: Mole.TunnelList.Row, own: Bool) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(tunnel.name)
+            Group {
+                if let problem = mole.bindErrors[tunnel.id] {
+                    Text(problem).foregroundStyle(.red)
+                } else if let place = mole.binds[tunnel.id] {
+                    // "tcp:127.0.0.1:15432" or "uds:/path", shown without its kind.
+                    Text("Bound to \(String(place.dropFirst(4)))")
+                } else {
+                    Text([own ? tunnel.target : nil, tunnel.direct_only == true ? "Direct only" : tunnel.mode.capitalized, tunnel.proxy_protocol.map { "PROXY \($0)" }].compactMap { $0 }.joined(separator: " · "))
+                }
             }
-        } label: {
-            Image(systemName: "ellipsis.circle")
+            .font(.caption).foregroundStyle(.secondary)
         }
-        .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
-        .accessibilityLabel("Actions for \(tunnel.name)")
+        .padding(.vertical, 2)
+    }
+
+    /// What can be done with a tunnel: this Mac's is removed, another machine's is bound here.
+    @ViewBuilder private func menu(_ tunnel: Mole.TunnelList.Row, own: Bool) -> some View {
+        if !own {
+            if mole.binds[tunnel.id] == nil {
+                Button("Bind to Port…") {
+                    port = ""
+                    binding = tunnel
+                }
+                Button("Export to Socket…") { exportSocket(tunnel) }
+            } else {
+                Button("Stop Binding") { mole.bind(tunnel.id, to: nil) }
+            }
+            Divider()
+        }
+        if own {
+            Button("Edit…") { editing = tunnel }
+            Divider()
+        }
+        Button("Copy ID") { copy(tunnel.id) }
+        Button("Copy Connect Command") { copy("mole connect \(tunnel.id)") }
+        if own {
+            Divider()
+            Button("Remove…", role: .destructive) { removing = tunnel }
+        }
+    }
+
+    /// Asks where the socket goes; whoever can open that file reaches the tunnel.
+    private func exportSocket(_ tunnel: Mole.TunnelList.Row) {
+        let panel = NSSavePanel()
+        panel.nameFieldStringValue = "\(tunnel.name).sock"
+        panel.prompt = "Export"
+        panel.message = "Connections to this socket go to the tunnel, while mole is open."
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        mole.bind(tunnel.id, to: "uds:\(url.path)")
     }
 
     private func copy(_ text: String) {
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(text, forType: .string)
     }
-
-    private func problem(_ text: String) -> some View {
-        Label(text, systemImage: "exclamationmark.triangle.fill")
-            .font(.caption).foregroundStyle(.red).textSelection(.enabled)
-            .fixedSize(horizontal: false, vertical: true)
-    }
 }
 
-/// A new tunnel on this Mac: what `mole tunnel add` takes, and what the CLI says when it refuses.
+/// A new tunnel on this Mac, or one of its tunnels being changed: what `mole tunnel add` and `edit` take,
+/// and what the CLI says when it refuses.
 struct AddTunnelSheet: View {
     @Environment(Mole.self) private var mole
     @Environment(\.dismiss) private var dismiss
-    @State private var target = ""
-    @State private var name = ""
-    @State private var mode = ""
-    @State private var proxyProtocol = ""
+    private let editing: Mole.TunnelList.Row?
+    @State private var target: String
+    @State private var name: String
+    @State private var mode: String
+    @State private var proxyProtocol: String
+    @State private var directOnly: Bool
+
+    init(editing: Mole.TunnelList.Row? = nil) {
+        self.editing = editing
+        _target = State(initialValue: editing?.target ?? "")
+        _name = State(initialValue: editing?.name ?? "")
+        _mode = State(initialValue: editing?.mode ?? "")
+        _proxyProtocol = State(initialValue: editing?.proxy_protocol ?? "")
+        _directOnly = State(initialValue: editing?.direct_only ?? false)
+    }
+
     @State private var busy = false
     @State private var error = ""
 
@@ -169,9 +230,16 @@ struct AddTunnelSheet: View {
                 }
                 Section {
                     Picker("Mode", selection: $mode) {
-                        Text("Tower's Default").tag("")
+                        // A tunnel that exists has a mode already; only a new one can leave it to the tower.
+                        if editing == nil { Text("Tower's Default").tag("") }
                         Text("Relayed").tag("relayed")
                         Text("Direct").tag("direct")
+                    }
+                    if mode == "direct" {
+                        Toggle(isOn: $directOnly) {
+                            Text("Never fall back to relayed")
+                            Text("If a peer-to-peer connection cannot be made, the connection fails instead of going through a mole server.")
+                        }
                     }
                     Picker(selection: $proxyProtocol) {
                         Text("Off").tag("")
@@ -193,10 +261,15 @@ struct AddTunnelSheet: View {
                 Spacer()
                 if busy { ProgressView().controlSize(.small) }
                 Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction).disabled(busy)
-                Button("Add") {
+                Button(editing == nil ? "Add" : "Save") {
                     busy = true
                     Task {
-                        error = await mole.addTunnel(target: typed, name: name.trimmingCharacters(in: .whitespaces), mode: mode, proxyProtocol: proxyProtocol)
+                        let name = name.trimmingCharacters(in: .whitespaces)
+                        if let editing {
+                            error = await mole.editTunnel(editing.id, target: typed, name: name, mode: mode, proxyProtocol: proxyProtocol, directOnly: directOnly == (editing.direct_only ?? false) ? nil : directOnly)
+                        } else {
+                            error = await mole.addTunnel(target: typed, name: name, mode: mode, proxyProtocol: proxyProtocol, directOnly: directOnly)
+                        }
                         busy = false
                         if error.isEmpty { dismiss() }
                     }
@@ -213,6 +286,7 @@ struct AddTunnelSheet: View {
     private var modeNote: String {
         switch mode {
         case "relayed": "Relayed: traffic goes through a mole server. It works from anywhere, and neither side learns the other's address."
+        case "direct" where directOnly: "Direct: the two sides connect to each other, and never through a mole server. Each side's address is shown to the other."
         case "direct": "Direct: the two sides connect to each other, and fall back to relayed when they cannot. Each side's address is shown to the other."
         default: "The tower chooses: relayed, where traffic goes through a mole server, unless the tower has that turned off."
         }

@@ -37,16 +37,11 @@ struct MenuPanel: View {
                 }
                 .prominentGlassButton().controlSize(.large)
             } else {
-                Button { mole.openConsole() } label: {
-                    Label("Open Console", systemImage: "safari").frame(maxWidth: .infinity)
+                Button { show(DashboardView.windowID) } label: {
+                    Label("Dashboard", systemImage: "rectangle.split.2x1").frame(maxWidth: .infinity)
                 }
                 .prominentGlassButton().controlSize(.large)
-                .disabled(mole.identity == nil)
             }
-            Button { show(DashboardView.windowID) } label: {
-                Label("Dashboard", systemImage: "rectangle.split.2x1").frame(maxWidth: .infinity)
-            }
-            .glassButton().controlSize(.large)
 
             HStack {
                 Button("Settings…") {

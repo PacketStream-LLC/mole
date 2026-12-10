@@ -51,8 +51,9 @@ struct AccountSettings: View {
                 }
             }
             Section {
-                LabeledContent("Address") { Text(mole.identity?["tower"] ?? mole.title).textSelection(.enabled) }
+                LabeledContent("Address") { Text(mole.identity?.tower ?? mole.title).textSelection(.enabled) }
                 if !mole.person.isEmpty { LabeledContent("Signed in as", value: mole.person) }
+                if let project = mole.identity?.inputs?["project"], !project.isEmpty { LabeledContent("Project", value: project) }
                 LabeledContent("Status") { StatusDot(on: mole.daemon == .running, text: mole.title, tint: mole.tint) }
             } header: {
                 Text("Tower")
@@ -65,7 +66,7 @@ struct AccountSettings: View {
                             openWindow(id: Setup.windowID)
                         }
                     } else {
-                        Button("Open Console") { mole.openConsole() }.disabled(mole.identity == nil)
+                        if mole.console != nil { Button("Open Console") { mole.openConsole() } }
                         Button("Sign Out…") { askingSignOut = true }
                     }
                 }

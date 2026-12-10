@@ -12,6 +12,8 @@ import SwiftUI
         struct Row: Decodable, Identifiable {
             let id, name, client_id, mode: String
             var client_name, target, proxy_protocol: String?
+            /// Only said when on: a direct tunnel that is refused rather than relayed.
+            var direct_only: Bool?
         }
 
         var client_id = ""
@@ -83,8 +85,16 @@ import SwiftUI
         var choices: [Choice]?
     }
 
-    /// What `mole whoami` says, or nil when signed out.
-    private(set) var identity: [String: String]?
+    /// What `mole whoami --json` says.
+    struct Identity: Decodable {
+        let tower: String
+        var name, username, console: String?
+        /// What was chosen at sign-in, by name: "project".
+        var inputs: [String: String]?
+    }
+
+    /// Who is signed in, or nil when signed out.
+    private(set) var identity: Identity?
     /// This Mac's tunnels with their targets, and every tunnel it reaches on the tower; nil until they have been read.
     private(set) var mine: TunnelList?
     private(set) var reachable: TunnelList?
@@ -158,12 +168,12 @@ import SwiftUI
         // Several ask at once (the dashboard, a sign-in, the menu): only the newest answer is kept.
         refreshes += 1
         let current = refreshes
-        let who = await run(["whoami"])
+        let who = await run(["whoami", "--json"])
         guard current == refreshes else { return }
         retry?.cancel()
         retry = nil
-        if who.ok {
-            identity = Self.fields(who.out)
+        if who.ok, let said = try? JSONDecoder().decode(Identity.self, from: Data(who.out.utf8)) {
+            identity = said
             unreachable = ""
         } else if who.said.hasPrefix("error: query "), !who.said.contains("status 401"), !who.said.contains("run `login` again") {
             // The tower did not answer: that is not being signed out (a login that can no longer be refreshed is), and the daemon keeps its own connection.
@@ -199,12 +209,25 @@ import SwiftUI
     }
 
     /// Adds a tunnel to this Mac, as `mole tunnel add` does; what the CLI said when it refused, or nothing.
-    func addTunnel(target: String, name: String, mode: String, proxyProtocol: String) async -> String {
+    func addTunnel(target: String, name: String, mode: String, proxyProtocol: String, directOnly: Bool) async -> String {
         var arguments = ["tunnel", "add", "--json"]
         if !name.isEmpty { arguments += ["--name", name] }
         if !mode.isEmpty { arguments += ["--mode", mode] }
+        if mode == "direct", directOnly { arguments.append("--direct-only") }
         if !proxyProtocol.isEmpty { arguments += ["--proxy-protocol", proxyProtocol] }
         return await change(arguments + ["--", target])
+    }
+
+    /// Changes a tunnel in place, so it keeps its id; what the CLI said when it refused, or nothing.
+    func editTunnel(_ id: String, target: String, name: String, mode: String, proxyProtocol: String, directOnly: Bool?) async -> String {
+        // An empty PROXY protocol turns the header off; an empty name or mode leaves them as they are.
+        var arguments = ["tunnel", "edit", "--target", target, "--proxy-protocol", proxyProtocol]
+        if !name.isEmpty { arguments += ["--name", name] }
+        if !mode.isEmpty { arguments += ["--mode", mode] }
+        // Only a direct tunnel has it, and the tower clears it itself when the mode becomes relayed.
+        // nil is unchanged, and sends nothing: a tower older than the option refuses a field it does not know.
+        if mode == "direct", let directOnly { arguments.append("--direct-only=\(directOnly)") }
+        return await change(arguments + ["--", id])
     }
 
     /// Removes a tunnel by id; what the CLI said when it refused, or nothing.
@@ -320,9 +343,12 @@ import SwiftUI
         await refresh()
     }
 
-    /// The tower's console, in the browser.
+    /// Where tunnels are managed in a browser, as the tower says: its own console, a portal it names
+    /// instead, or nil when it has none.
+    var console: URL? { identity?.console.flatMap { URL(string: $0) } }
+
     func openConsole() {
-        if let tower = identity?["tower"], let url = URL(string: tower) { NSWorkspace.shared.open(url) }
+        if let console { NSWorkspace.shared.open(console) }
     }
 
     // MARK: The daemon
@@ -331,6 +357,8 @@ import SwiftUI
     /// shortcut: a crash of the app leaves the daemon running, a launchd agent when that matters.
     func stopAndWait() {
         cancelSignIn()
+        exporters.values.forEach { $0.terminate() }
+        exporters = [:]
         let ending = process
         stop()
         ending?.waitUntilExit()
@@ -338,6 +366,56 @@ import SwiftUI
 
     private func reconcile() {
         if serving, !signedOut { start() } else { stop() }
+        if identity == nil {
+            exporters.values.forEach { $0.terminate() }
+            exporters = [:]
+        } else {
+            for id in binds.keys where exporters[id] == nil && bindErrors[id] == nil { export(id) }
+        }
+    }
+
+    // MARK: Other machines' tunnels, bound here
+
+    /// Where another machine's tunnel is kept reachable on this Mac, by tunnel id: "tcp:127.0.0.1:15432" or
+    /// "uds:/path". `mole export` runs for each while the app is open and signed in. Kept across launches.
+    private(set) var binds: [String: String] = UserDefaults.standard.dictionary(forKey: "binds") as? [String: String] ?? [:]
+    /// Why a binding's `mole export` ended, by tunnel id.
+    private(set) var bindErrors: [String: String] = [:]
+    private var exporters: [String: Process] = [:]
+
+    /// Binds a tunnel to a place on this Mac, or with nil lets it go.
+    func bind(_ id: String, to place: String?) {
+        exporters.removeValue(forKey: id)?.terminate()
+        bindErrors[id] = nil
+        binds[id] = place
+        UserDefaults.standard.set(binds, forKey: "binds")
+        if place != nil { export(id) }
+    }
+
+    private func export(_ id: String) {
+        guard let place = binds[id] else { return }
+        let p = Process()
+        p.executableURL = cli
+        p.arguments = ["export", place.hasPrefix("uds:") ? "--uds" : "--tcp", String(place.dropFirst(4)), "--", id]
+        let errors = Pipe()
+        p.standardOutput = FileHandle.nullDevice
+        p.standardError = errors
+        p.standardInput = FileHandle.nullDevice
+        p.terminationHandler = { p in
+            let said = String(data: errors.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""
+            DispatchQueue.main.async {
+                // Let go of or replaced meanwhile: its end is expected.
+                guard self.exporters[id] === p else { return }
+                self.exporters[id] = nil
+                // shortcut: an export that ends is not started again until it is bound again or the app relaunches, a retry when that matters.
+                self.bindErrors[id] = Self.reason(said.split(whereSeparator: \.isNewline).last.map(String.init) ?? "It stopped.")
+            }
+        }
+        guard (try? p.run()) != nil else {
+            bindErrors[id] = "The mole CLI did not run."
+            return
+        }
+        exporters[id] = p
     }
 
     private func start() {
@@ -455,17 +533,6 @@ import SwiftUI
         }
         return line.hasPrefix("error: ") ? String(line.dropFirst(7)) : line
     }
-
-    /// `key:   value` lines, as whoami prints.
-    nonisolated static func fields(_ text: String) -> [String: String] {
-        var out: [String: String] = [:]
-        for line in text.split(whereSeparator: \.isNewline) {
-            let parts = line.split(separator: ":", maxSplits: 1)
-            guard parts.count == 2 else { continue }
-            out[String(parts[0])] = parts[1].trimmingCharacters(in: .whitespaces)
-        }
-        return out
-    }
 }
 
 // MARK: - The daemon's state, as a colour and a sentence
@@ -485,7 +552,7 @@ extension Mole {
 
     /// The tower's host name, as a person knows it.
     var towerHost: String {
-        URL(string: identity?["tower"] ?? "")?.host() ?? identity?["tower"] ?? ""
+        URL(string: identity?.tower ?? "")?.host() ?? identity?.tower ?? ""
     }
 
     var detail: String {
@@ -495,7 +562,7 @@ extension Mole {
 
     /// Who is signed in, as the tower names them; never an id, which says nothing to a person.
     var person: String {
-        [identity?["name"], identity?["username"]].compactMap { $0 }.first { !$0.isEmpty } ?? ""
+        [identity?.name, identity?.username].compactMap { $0 }.first { !$0.isEmpty } ?? ""
     }
 
     var tint: Color {

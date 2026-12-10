@@ -133,9 +133,10 @@ struct DashboardView: View {
             .help(mole.serving ? "Stop serving this Mac's tunnels" : "Serve this Mac's tunnels")
         }
         ToolbarItemGroup {
-            Button("Open Console", systemImage: "safari") { mole.openConsole() }
-                .disabled(mole.identity == nil)
-                .help("Open the tower's console")
+            if mole.console != nil {
+                Button("Open Console", systemImage: "safari") { mole.openConsole() }
+                    .help("Manage tunnels in the browser")
+            }
             SettingsLink { Label("Settings", systemImage: "gearshape") }
                 .help("Settings (⌘,)")
         }
