@@ -71,6 +71,9 @@ RUN --mount=type=cache,target=/go/pkg/mod \
         go build -trimpath -ldflags "${VERSION_LDFLAGS}" \
         -o "/client-artifacts/${CLIENT_BINARY_NAME}-${goos}-${goarch}${suffix}" ./cmd/mole; \
     done; \
+    CGO_ENABLED=0 GOOS=windows GOARCH=amd64 \
+      go build -trimpath -ldflags "${VERSION_LDFLAGS} -H windowsgui" \
+      -o "/client-artifacts/mole-tray-windows-amd64.exe" ./cmd/mole-tray; \
     cd /client-artifacts; \
     sha256sum * > SHA256SUMS
 

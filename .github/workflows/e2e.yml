@@ -151,3 +151,80 @@ jobs:
 
       - name: Run HTTP proxy e2e
         run: scripts/test http
+
+  # The client ships for Windows and no one develops on it, so this is where it is
+  # built natively, tested, and started. ./test is left out: its topologies bind Unix
+  # sockets and are covered by unit-e2e.
+  windows:
+    name: Windows build, tests and start
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Build and vet
+        shell: pwsh
+        run: |
+          go build ./...
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          go vet ./...
+
+      - name: Run Go tests
+        shell: pwsh
+        run: go test ./cmd/... ./internal/... ./pkg/... -count=1
+
+      # CGO off, as the released mole.exe is built. A fresh profile stands in for a
+      # machine that never signed in: whoami must say so and exit 1, not crash.
+      - name: Start mole.exe signed out
+        shell: pwsh
+        env:
+          CGO_ENABLED: "0"
+        run: |
+          New-Item -ItemType Directory -Force bin, profile | Out-Null
+          go build -o bin/mole.exe ./cmd/mole
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $env:USERPROFILE = (Resolve-Path profile).Path
+          $env:APPDATA = Join-Path $env:USERPROFILE 'AppData\Roaming'
+          $env:LOCALAPPDATA = Join-Path $env:USERPROFILE 'AppData\Local'
+          Remove-Item Env:XDG_CONFIG_HOME, Env:MOLE_CONFIG_DIR -ErrorAction SilentlyContinue
+
+          bin/mole.exe --version
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+
+          $out = (bin/mole.exe whoami 2>&1 | Out-String)
+          $code = $LASTEXITCODE
+          Write-Host $out
+          if ($code -ne 1 -or $out -notmatch 'not signed in') {
+            Write-Host "whoami exited $code; want 1 and 'not signed in'"
+            exit 1
+          }
+          exit 0
+
+      # A smoke test for a crash at start only: the tray is a windowsgui program, so one
+      # shows nowhere, and it has to still be running after it had time to fail. It does
+      # not show that the icon came up or that mole.exe was run.
+      - name: Start the tray
+        shell: pwsh
+        env:
+          CGO_ENABLED: "0"
+        run: |
+          go build -ldflags "-H windowsgui" -o bin/mole-tray.exe ./cmd/mole-tray
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $env:USERPROFILE = (Resolve-Path profile).Path
+          $env:APPDATA = Join-Path $env:USERPROFILE 'AppData\Roaming'
+          $env:LOCALAPPDATA = Join-Path $env:USERPROFILE 'AppData\Local'
+          # mole.exe sits beside the tray and on PATH, wherever the tray looks for it.
+          $env:PATH = "$((Resolve-Path bin).Path);$env:PATH"
+          $tray = Start-Process -FilePath bin/mole-tray.exe -PassThru
+          Start-Sleep -Seconds 8
+          if ($tray.HasExited) {
+            Write-Host "mole-tray exited within 8 s"
+            exit 1
+          }
+          Stop-Process -Id $tray.Id -Force

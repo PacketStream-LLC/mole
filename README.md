@@ -39,6 +39,8 @@ settings it takes.
   Or download `mole-<os>-<arch>` from the
   [releases](https://github.com/PacketStream-LLC/mole/releases) yourself, or
   `go install github.com/PacketStream-LLC/mole/cmd/mole@latest`.
+  On Windows, `mole-tray-windows-amd64.exe` from the same release, kept next to
+  `mole.exe`, puts mole in the system tray.
 - **Tower and server:** the `ghcr.io/packetstream-llc/mole-server` image, tagged with the
   release version (`0.1.0`, `0.1`) and `latest`.
 

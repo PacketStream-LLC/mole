@@ -3,6 +3,7 @@ module github.com/PacketStream-LLC/mole
 go 1.26.2
 
 require (
+	fyne.io/systray v1.12.2
 	github.com/ClickHouse/clickhouse-go/v2 v2.49.0
 	github.com/alicebob/miniredis/v2 v2.40.0
 	github.com/charmbracelet/huh v1.0.0
@@ -27,6 +28,7 @@ require (
 	github.com/cespare/xxhash/v2 v2.3.0 // indirect
 	github.com/go-faster/city v1.0.1 // indirect
 	github.com/go-faster/errors v0.7.1 // indirect
+	github.com/godbus/dbus/v5 v5.1.0 // indirect
 	github.com/paulmach/orb v0.13.0 // indirect
 	github.com/pierrec/lz4/v4 v4.1.30 // indirect
 	github.com/segmentio/asm v1.2.1 // indirect

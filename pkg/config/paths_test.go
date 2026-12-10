@@ -150,7 +150,7 @@ func TestConfigPathHelpNamesTheSearchPath(t *testing.T) {
 	t.Setenv(ConfigDirEnv, "")
 
 	help := ConfigPathHelp(ClientConfigFile)
-	if !strings.Contains(help, SystemConfigDir) {
+	if !strings.Contains(help, filepath.FromSlash(SystemConfigDir)) {
 		t.Errorf("help does not mention the system directory: %q", help)
 	}
 	for _, p := range ConfigPaths(ClientConfigFile) {

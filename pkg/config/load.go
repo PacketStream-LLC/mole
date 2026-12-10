@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"strconv"
 	"strings"
 )
@@ -54,10 +55,18 @@ func UserConfigDir() (string, error) {
 
 // RuntimeDir returns the directory for Unix sockets: XDG_RUNTIME_DIR for a person,
 // /run/mole for a daemon. Both are cleared on reboot, so no stale socket survives,
-// which is why there is no fallback to a home or working directory.
+// which is why there is no fallback to a home or working directory. Windows has
+// neither, so it gets a directory in the user's profile.
 func RuntimeDir() string {
 	if dir := strings.TrimSpace(os.Getenv("XDG_RUNTIME_DIR")); dir != "" {
 		return filepath.Join(dir, "mole")
+	}
+	if runtime.GOOS == "windows" {
+		// /run would be a folder at the drive root that every user can read, and modes
+		// do not restrict there: the profile's ACL is what keeps the sockets private.
+		if dir, err := os.UserCacheDir(); err == nil {
+			return filepath.Join(dir, "mole", "run")
+		}
 	}
 	return SystemRuntimeDir
 }
