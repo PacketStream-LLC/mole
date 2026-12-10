@@ -1,7 +1,7 @@
 import { ArrowRightIcon, CheckIcon, MinusIcon, TriangleAlertIcon } from "lucide-react";
 import { Link } from "react-router-dom";
 
-import { displayName, resolveAll, summarize, type TunnelHealth } from "@/api/health";
+import { displayName, modeLabel, resolveAll, summarize, type TunnelHealth } from "@/api/health";
 import { useClients, useServers, useTunnels } from "@/api/hooks";
 import { Page } from "@/components/Page";
 import { Status } from "@/components/Status";
@@ -319,7 +319,7 @@ function BlockedRow({ health }: { health: TunnelHealth }) {
         <div className="flex items-center gap-2">
           <span className="truncate font-medium">{health.tunnel.name}</span>
           <Badge variant="secondary" size="sm" className="font-mono">
-            {health.tunnel.mode}
+            {modeLabel(health.tunnel)}
           </Badge>
         </div>
         <p className="text-muted-foreground text-sm">

@@ -163,6 +163,7 @@ export function useCreateTunnel() {
       name: string;
       target: string;
       mode?: string;
+      direct_only?: boolean;
     }) => unwrap(await api.POST("/v1/tunnels", { body })),
     onSuccess: async () => {
       await qc.invalidateQueries({ queryKey: ["tunnels"] });
@@ -171,7 +172,7 @@ export function useCreateTunnel() {
   });
 }
 
-/** useUpdateTunnel edits a tunnel's name, target or mode. Omitted fields are left alone. */
+/** useUpdateTunnel edits a tunnel's name, target, mode or direct-only setting. Omitted fields are left alone. */
 export function useUpdateTunnel() {
   const qc = useQueryClient();
   return useMutation({
@@ -183,6 +184,7 @@ export function useUpdateTunnel() {
       name?: string;
       target?: string;
       mode?: string;
+      direct_only?: boolean;
     }) => unwrap(await api.PATCH("/v1/tunnels/{id}", { params: { path: { id } }, body })),
     onSuccess: async () => {
       await qc.invalidateQueries({ queryKey: ["tunnels"] });

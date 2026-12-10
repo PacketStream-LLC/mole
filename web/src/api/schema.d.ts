@@ -470,6 +470,7 @@ export interface components {
              */
             readonly $schema?: string;
             client_id: string;
+            direct_only?: boolean;
             mode?: string;
             name: string;
             /** @enum {string} */
@@ -747,6 +748,7 @@ export interface components {
             account_admin: boolean;
             admin: boolean;
             available_providers: string[] | null;
+            console_url: string | null;
             external_url?: string;
             owner_id?: string;
             profile?: components["schemas"]["PrincipalProfile"];
@@ -822,6 +824,7 @@ export interface components {
              */
             readonly $schema?: string;
             client_id: string;
+            direct_only?: boolean;
             id: string;
             mode: string;
             name: string;
@@ -836,6 +839,7 @@ export interface components {
              */
             readonly $schema?: string;
             client_id: string;
+            direct_only?: boolean;
             id: string;
             mode: string;
             name: string;
@@ -869,6 +873,7 @@ export interface components {
              * @example https://example.com/schemas/UpdateTunnelRequest.json
              */
             readonly $schema?: string;
+            direct_only?: boolean;
             mode?: string;
             name?: string;
             /** @enum {string} */

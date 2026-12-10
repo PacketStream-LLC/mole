@@ -2,7 +2,7 @@ import { ArrowLeftIcon, PencilIcon, PlusIcon, TrashIcon, TriangleAlertIcon } fro
 import { useMemo, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 
-import { resolveAll, type TunnelHealth } from "@/api/health";
+import { modeLabel, resolveAll, type TunnelHealth } from "@/api/health";
 import {
   useClients,
   useCreateTunnel,
@@ -103,7 +103,7 @@ export function ClientDetailPage() {
               {h.tunnel.name}
             </Link>
             <Badge variant="secondary" size="sm" className="font-mono md:hidden">
-              {h.tunnel.mode}
+              {modeLabel(h.tunnel)}
             </Badge>
           </span>
           <span className="text-muted-foreground font-mono text-xs">{h.tunnel.id}</span>
@@ -141,7 +141,7 @@ export function ClientDetailPage() {
       header: "Mode",
       optional: true,
       nowrap: true,
-      render: (h) => <span className="font-mono text-xs">{h.tunnel.mode}</span>,
+      render: (h) => <span className="font-mono text-xs">{modeLabel(h.tunnel)}</span>,
     },
     {
       key: "actions",

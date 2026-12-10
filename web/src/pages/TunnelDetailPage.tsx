@@ -2,7 +2,7 @@ import { ArrowLeftIcon, PencilIcon, TrashIcon, TriangleAlertIcon } from "lucide-
 import { lazy, Suspense, useMemo, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 
-import { displayName, resolveAll, type TunnelHealth } from "@/api/health";
+import { displayName, modeLabel, resolveAll, type TunnelHealth } from "@/api/health";
 import {
   useClients,
   useDeleteTunnel,
@@ -127,6 +127,7 @@ export function TunnelDetailPage() {
             name: config.data.name,
             target: config.data.target,
             mode: config.data.mode,
+            direct_only: config.data.direct_only ?? false,
             client_id: config.data.client_id,
           }
         }
@@ -134,7 +135,7 @@ export function TunnelDetailPage() {
         error={update.error?.message}
         onSubmit={(values) =>
           update.mutate(
-            { id: tunnel.id, name: values.name, target: values.target, mode: values.mode },
+            { id: tunnel.id, name: values.name, target: values.target, mode: values.mode, direct_only: values.direct_only },
             { onSuccess: () => setEditing(false) },
           )
         }
@@ -152,7 +153,7 @@ export function TunnelDetailPage() {
           isLoading={config.isLoading}
           error={config.error}
           target={config.data?.target}
-          mode={config.data?.mode ?? tunnel.mode}
+          mode={modeLabel(config.data ?? tunnel)}
         />
       </section>
 
@@ -195,7 +196,7 @@ function TunnelSummary({ health }: { health: TunnelHealth }) {
           </h2>
           <ReachStatus health={health} />
           <Badge variant="secondary" className="font-mono">
-            {tunnel.mode}
+            {modeLabel(tunnel)}
           </Badge>
         </div>
         <p className="text-muted-foreground max-w-3xl text-sm">
@@ -260,7 +261,9 @@ function PathCard({ health }: { health: TunnelHealth }) {
           <dd>
             {tunnel.mode === "relayed"
               ? "A mesh server relays it"
-              : "Consumers dial the client directly"}
+              : tunnel.direct_only
+                ? "Consumers dial the client directly, with no relayed fallback"
+                : "Consumers dial the client directly"}
           </dd>
         </div>
         {health.blockedAt === "server" && health.reason && (

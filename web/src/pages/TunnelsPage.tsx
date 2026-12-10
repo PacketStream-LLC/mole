@@ -2,7 +2,7 @@ import { PencilIcon, PlusIcon, TrashIcon, TriangleAlertIcon } from "lucide-react
 import { useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 
-import { displayName, resolveAll, type Reach, type TunnelHealth } from "@/api/health";
+import { displayName, modeLabel, resolveAll, type Reach, type TunnelHealth } from "@/api/health";
 import {
   useClients,
   useCreateTunnel,
@@ -92,7 +92,7 @@ export function TunnelsPage() {
               {h.tunnel.name}
             </Link>
             <Badge variant="secondary" size="sm" className="font-mono md:hidden">
-              {h.tunnel.mode}
+              {modeLabel(h.tunnel)}
             </Badge>
           </span>
           <span className="text-muted-foreground font-mono text-xs">{h.tunnel.id}</span>
@@ -129,7 +129,7 @@ export function TunnelsPage() {
       header: "Mode",
       optional: true,
       nowrap: true,
-      render: (h) => <span className="font-mono text-xs">{h.tunnel.mode}</span>,
+      render: (h) => <span className="font-mono text-xs">{modeLabel(h.tunnel)}</span>,
     },
     {
       key: "client",
@@ -216,6 +216,7 @@ export function TunnelsPage() {
             name: editing.data.name,
             target: editing.data.target,
             mode: editing.data.mode,
+            direct_only: editing.data.direct_only ?? false,
             client_id: editing.data.client_id,
           }
         }
@@ -223,7 +224,7 @@ export function TunnelsPage() {
         error={update.error?.message}
         onSubmit={(values) =>
           update.mutate(
-            { id: form as string, name: values.name, target: values.target, mode: values.mode },
+            { id: form as string, name: values.name, target: values.target, mode: values.mode, direct_only: values.direct_only },
             { onSuccess: () => setForm(null) },
           )
         }

@@ -6,6 +6,7 @@ import { displayName } from "@/api/health";
 import type { ClientInfo } from "@/api/types";
 import { Alert, AlertDescription, AlertTitle } from "@/components/reui/alert";
 import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
 import {
   Dialog,
   DialogClose,
@@ -18,6 +19,7 @@ import {
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "@/components/ui/empty";
 import {
   Field,
+  FieldContent,
   FieldDescription,
   FieldGroup,
   FieldLabel,
@@ -41,6 +43,7 @@ export interface TunnelValues {
   name: string;
   target: string;
   mode: string;
+  direct_only: boolean;
 }
 
 export interface TunnelInitial extends TunnelValues {
@@ -215,6 +218,7 @@ function TunnelFields({
   const [name, setName] = useState(initial?.name ?? "");
   const [target, setTarget] = useState(initial?.target ?? "");
   const [mode, setMode] = useState(initial?.mode ?? "relayed");
+  const [directOnly, setDirectOnly] = useState(initial?.direct_only ?? false);
 
   const canSubmit = clientID !== "" && name.trim() !== "" && target.trim() !== "" && !busy;
 
@@ -223,7 +227,14 @@ function TunnelFields({
       onSubmit={(e) => {
         e.preventDefault();
         if (!canSubmit) return;
-        onSubmit({ client_id: clientID, name: name.trim(), target: target.trim(), mode });
+        onSubmit({
+          client_id: clientID,
+          name: name.trim(),
+          target: target.trim(),
+          mode,
+          // A relayed tunnel has no peer-to-peer path to insist on, and the tower rejects the pair.
+          direct_only: mode === "direct" && directOnly,
+        });
       }}
     >
       <DialogHeader>
@@ -313,10 +324,31 @@ function TunnelFields({
           </ToggleGroup>
           <FieldDescription>
             {mode === "direct"
-              ? "Peer to peer where the network allows it, falling back to a server."
+              ? directOnly
+                ? "Peer to peer only."
+                : "Peer to peer where the network allows it, falling back to a server."
               : "Always carried by a server."}
           </FieldDescription>
         </Field>
+
+        {mode === "direct" && (
+          <Field orientation="horizontal">
+            <Checkbox
+              id="tunnel-direct-only"
+              checked={directOnly}
+              onCheckedChange={(v) => setDirectOnly(v === true)}
+            />
+            <FieldContent>
+              <FieldLabel htmlFor="tunnel-direct-only" className="font-normal">
+                Never fall back to relayed
+              </FieldLabel>
+              <FieldDescription>
+                If a peer-to-peer connection cannot be made, the connection fails instead
+                of going through a mole server.
+              </FieldDescription>
+            </FieldContent>
+          </Field>
+        )}
 
         {error && (
           <Alert variant="destructive">

@@ -232,6 +232,9 @@
           "client_id": {
             "type": "string"
           },
+          "direct_only": {
+            "type": "boolean"
+          },
           "mode": {
             "type": "string"
           },
@@ -988,6 +991,12 @@
               "null"
             ]
           },
+          "console_url": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "external_url": {
             "type": "string"
           },
@@ -1015,6 +1024,7 @@
         },
         "required": [
           "provider",
+          "console_url",
           "available_providers",
           "admin",
           "user_management",
@@ -1195,6 +1205,9 @@
           "client_id": {
             "type": "string"
           },
+          "direct_only": {
+            "type": "boolean"
+          },
           "id": {
             "type": "string"
           },
@@ -1234,6 +1247,9 @@
           },
           "client_id": {
             "type": "string"
+          },
+          "direct_only": {
+            "type": "boolean"
           },
           "id": {
             "type": "string"
@@ -1319,6 +1335,9 @@
             "format": "uri",
             "readOnly": true,
             "type": "string"
+          },
+          "direct_only": {
+            "type": "boolean"
           },
           "mode": {
             "type": "string"

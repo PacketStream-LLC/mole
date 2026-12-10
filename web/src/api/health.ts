@@ -5,6 +5,11 @@ import type { ClientInfo, ServerInfo, TunnelInfo } from "./types";
 /** A tunnel in relayed mode needs a mesh server to carry its bytes; a direct one does not. */
 export const RELAYED = "relayed";
 
+/** modeLabel is a tunnel's mode as shown, marking a direct tunnel that refuses the relayed fallback. */
+export function modeLabel(tunnel: { mode: string; direct_only?: boolean }): string {
+  return tunnel.direct_only ? `${tunnel.mode}, no relay` : tunnel.mode;
+}
+
 /**
  * Whether a client may be given this server: it allows ingress, is connected, out of
  * maintenance and not draining. Mirrors the tower's own check.
