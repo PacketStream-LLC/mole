@@ -139,7 +139,8 @@ type trafficState struct {
 	lastSeq map[string]uint64
 }
 
-func newTrafficState(cfg config.TrafficConfig, db *gorm.DB) (*trafficState, error) {
+// charge is told what each stored batch held, for the relay budgets.
+func newTrafficState(cfg config.TrafficConfig, db *gorm.DB, charge func(context.Context, []traffic.Event)) (*trafficState, error) {
 	t := &trafficState{ledger: newSessionLedger(), lastSeq: make(map[string]uint64)}
 	switch cfg.Backend {
 	case "", config.TrafficBackendGORM:
@@ -148,7 +149,7 @@ func newTrafficState(cfg config.TrafficConfig, db *gorm.DB) (*trafficState, erro
 			retention = config.DefaultTrafficRetention.Duration()
 		}
 		store := traffic.NewGORM(db, retention)
-		t.pipe = traffic.NewPipeline(store)
+		t.pipe = traffic.NewPipeline(chargingSink{store, charge})
 		t.query = store
 	case config.TrafficBackendKafka:
 		sink, err := traffic.NewKafka(traffic.KafkaOptions{
@@ -179,7 +180,7 @@ func newTrafficState(cfg config.TrafficConfig, db *gorm.DB) (*trafficState, erro
 		} else {
 			logs.Warnf("traffic is streamed to Kafka but no ClickHouse hosts are set, so this tower cannot answer traffic queries")
 		}
-		t.pipe = traffic.NewPipeline(sink)
+		t.pipe = traffic.NewPipeline(chargingSink{sink, charge})
 	case config.TrafficBackendOff:
 	default:
 		return nil, fmt.Errorf("tower: unknown traffic backend %q: use %q, %q or %q",

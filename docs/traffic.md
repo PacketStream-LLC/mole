@@ -233,6 +233,28 @@ network as well as the gateway's.
 The tower takes the same settings (`proxy_protocol`, `trusted_proxies`,
 `proxy_header`), for its request log.
 
+## Relay quota
+
+A tower can cap the relayed traffic each owner uses per calendar month (UTC). Once an
+owner has used it up, new relayed sessions to its tunnels are refused with a message
+that says so; sessions already open run on, and peer-to-peer sessions are not
+affected. A `direct` tunnel then works only where peer to peer does.
+
+| Setting | Env | Default |
+|---|---|---|
+| `traffic.relay_quota_gib` | `MOLE_TOWER_TRAFFIC_RELAY_QUOTA_GIB` | `0` (no quota) |
+
+- It counts what `mole traffic --type relayed` shows for the owner: the leg the
+  consumer reached, up and down.
+- It is read back from the traffic backend, so it needs one the tower can query: the
+  tower's own database, or Kafka with ClickHouse hosts. The tower refuses to start
+  otherwise. With the tower's own database, keep `traffic.retention` at `744h` (31
+  days) or more, or the start of a long month is pruned before the month ends.
+- Each owner's usage is read at most every 30 seconds, so an owner can overrun the
+  quota by what it relays in that time.
+- When the backend cannot be read, relayed sessions are allowed and the tower logs a
+  warning.
+
 ## When the backend falls behind
 
 - **Tower buffer**: the tower buffers up to 200,000 events for its backend. A batch

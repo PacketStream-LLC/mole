@@ -66,10 +66,13 @@ A Server:
 
 A Tunnel has a mode:
 
-- **`relayed`:** traffic travels through a Server.
-- **`direct`:** the peers connect directly and the Tunnel is exported over P2P.
+- **`direct`** (the default): the peers connect directly and the Tunnel is exported over P2P.
   It falls back to `relayed` when P2P cannot be set up, unless the Tunnel is
   direct-only: then the connection is refused.
+- **`relayed`:** traffic travels through a Server.
+
+The relayed path costs the operator bandwidth, so a Tower can cap what each owner
+relays (a monthly quota) or draw it from a credit system of its own.
 
 ## Clients
 

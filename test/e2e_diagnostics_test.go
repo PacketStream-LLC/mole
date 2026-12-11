@@ -125,6 +125,8 @@ func TestBrokerDenialNamesTheCause(t *testing.T) {
 	})
 	offlineTunnel, err := rest.CreateTunnel(ctx, protocol.CreateTunnelRequest{
 		ClientID: clientIDFromState(t, stateFile), Name: "offline", Target: echoAddr,
+		// Relayed, so dialing reaches the server-side checks this test is about.
+		Mode: protocol.ModeRelayed,
 	})
 	if err != nil {
 		t.Fatalf("create tunnel: %v", err)

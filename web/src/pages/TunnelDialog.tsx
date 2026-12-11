@@ -217,7 +217,7 @@ function TunnelFields({
   );
   const [name, setName] = useState(initial?.name ?? "");
   const [target, setTarget] = useState(initial?.target ?? "");
-  const [mode, setMode] = useState(initial?.mode ?? "relayed");
+  const [mode, setMode] = useState(initial?.mode ?? "direct");
   const [directOnly, setDirectOnly] = useState(initial?.direct_only ?? false);
 
   const canSubmit = clientID !== "" && name.trim() !== "" && target.trim() !== "" && !busy;

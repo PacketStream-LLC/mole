@@ -50,6 +50,17 @@ The query default is `combined`, so a caller that means billing must say `relaye
   a session the tower has forgotten is only the reporter's word, and a client can
   report only its own tunnels, so it cannot add to, or take over, another owner's row.
 
+## Relay budgets
+
+`pkg/tower/relaybudget.go`. A `RelayBudget` is asked (`Allow`) before a relayed session
+is brokered, with the owner of the exporting client, and is told (`Charge`) the billed
+bytes per owner after each batch is stored: relayed rows only, not the exporter leg of a
+meshed session, so each byte is charged once. The tower's own monthly quota
+(`traffic.relay_quota_gib`) is one; a vendor adds its own with `tower.WithRelayBudget`,
+such as a credit balance. `Charge` runs on the traffic writer's goroutine and is called
+once per batch with no retry, so an implementation that can fail keeps the usage and
+retries it itself. A batch the sink refuses is not charged until it is written.
+
 ## Compatibility
 
 - **New client, older tower:** an older tower answers a client's `traffic_report` with

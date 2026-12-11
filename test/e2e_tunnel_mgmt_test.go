@@ -349,7 +349,7 @@ func TestDirectOnlyNeedsADirectTunnel(t *testing.T) {
 
 	var refused protocol.TunnelDetail
 	if status := apiPostJSONInto(t, ctx, towerURL, token, "/v1/tunnels", protocol.CreateTunnelRequest{
-		ClientID: clientID, Name: "relayed-strict", Target: "127.0.0.1:1", DirectOnly: true,
+		ClientID: clientID, Name: "relayed-strict", Target: "127.0.0.1:1", Mode: protocol.ModeRelayed, DirectOnly: true,
 	}, &refused); status != http.StatusBadRequest {
 		t.Fatalf("create a relayed tunnel with direct_only: status %d, want 400", status)
 	}

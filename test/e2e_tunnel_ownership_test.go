@@ -54,8 +54,8 @@ func TestTunnelOwnershipCheck(t *testing.T) {
 	if status != http.StatusOK {
 		t.Fatalf("admin check for owner = %d, want 200", status)
 	}
-	if !got.Owned || got.TunnelID != tun.ID || got.OwnerID != "project-a" || got.Name != "game" || got.Mode != protocol.ModeRelayed {
-		t.Fatalf("admin check for owner = %+v, want owned game/relayed", got)
+	if !got.Owned || got.TunnelID != tun.ID || got.OwnerID != "project-a" || got.Name != "game" || got.Mode != protocol.ModeDirect {
+		t.Fatalf("admin check for owner = %+v, want owned game/direct (the default mode)", got)
 	}
 
 	got, status = check(tokenAdmin, ownershipPath(tun.ID, "project-b"))

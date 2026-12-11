@@ -411,6 +411,11 @@ func (s *Server) handleBrokerRequest(ctx context.Context, req *rpcConn, env prot
 		s.sendError(req, env.ID, relayDisabledReason(tunnel.Mode))
 		return
 	}
+	// The tunnel's owner pays for the relayed path, whoever consumes it.
+	if err := s.allowRelay(ctx, tunnel.ClientID); err != nil {
+		s.sendError(req, env.ID, err.Error())
+		return
+	}
 	s.brokerRelayed(ctx, req, env, tunnel)
 }
 

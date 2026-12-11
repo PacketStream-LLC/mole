@@ -34,15 +34,13 @@ func errDirectOnlyNeedsDirect() error {
 		"has no peer-to-peer path to insist on")
 }
 
-// resolveMode validates a tunnel mode and defaults an empty one to relayed. With the
-// relayed path disabled the default is direct and an explicit "relayed" is refused
-// here, so the refusal does not land on a consumer later.
+// resolveMode validates a tunnel mode and defaults an empty one to direct, which
+// costs no server bandwidth when peer-to-peer works and falls back to relayed when it
+// does not. With the relayed path disabled an explicit "relayed" is refused here, so
+// the refusal does not land on a consumer later.
 func (s *Server) resolveMode(requested protocol.TunnelMode) (protocol.TunnelMode, error) {
 	if requested == "" {
-		if s.cfg.DisableRelay {
-			return protocol.ModeDirect, nil
-		}
-		return protocol.ModeRelayed, nil
+		return protocol.ModeDirect, nil
 	}
 	if requested != protocol.ModeRelayed && requested != protocol.ModeDirect {
 		return "", huma.Error400BadRequest("mode must be \"relayed\" or \"direct\"")

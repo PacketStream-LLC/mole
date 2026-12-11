@@ -49,6 +49,8 @@ type Server struct {
 
 	// traffic keeps the relayed-traffic statistics servers report.
 	traffic *trafficState
+	// budgets meter the relayed path; see RelayBudget.
+	budgets []RelayBudget
 
 	lifecycleMu     sync.Mutex
 	reaperCancel    context.CancelFunc
@@ -175,11 +177,22 @@ func New(cfg config.TowerConfig, opts ...Option) (*Server, error) {
 	}
 
 	// Last, so a failure above leaves no backend connection or goroutine behind.
-	if s.traffic, err = newTrafficState(cfg.Traffic, db); err != nil {
+	if s.traffic, err = newTrafficState(cfg.Traffic, db, s.chargeRelay); err != nil {
 		if s.cluster != nil {
 			s.cluster.close()
 		}
 		return nil, err
+	}
+	if gib := cfg.Traffic.RelayQuotaGiB; gib > 0 {
+		q, err := newQuotaBudget(gib, s.traffic.query)
+		if err != nil {
+			s.traffic.close()
+			if s.cluster != nil {
+				s.cluster.close()
+			}
+			return nil, err
+		}
+		s.budgets = append([]RelayBudget{q}, s.budgets...)
 	}
 	if s.cluster != nil {
 		s.traffic.ledger = &clusterLedger{c: s.cluster}

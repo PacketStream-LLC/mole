@@ -39,8 +39,8 @@ type Client struct {
 // Tunnel is a forwardable endpoint exported by a client. The Target is the client-local
 // address and is never exposed to consumers.
 //
-// Mode is "relayed" (the default), where bytes go through a server, or "direct",
-// peer-to-peer over WebRTC with a fallback to relayed.
+// Mode is "direct" (the default), peer-to-peer over WebRTC with a fallback to relayed,
+// or "relayed", where bytes go through a server.
 type Tunnel struct {
 	ID       string `gorm:"primaryKey;size:64"`
 	ClientID string `gorm:"index;uniqueIndex:idx_tunnel_client_name;size:64"`

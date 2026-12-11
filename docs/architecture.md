@@ -2,7 +2,7 @@
 
 mole is four parts. A tunnel is either `relayed`, where a server carries its traffic, or
 peer to peer over WebRTC, where the two clients talk directly and the tower only sets the
-session up. A peer-to-peer (`direct`) tunnel falls back to `relayed` when the two ends
+session up. A tunnel is peer to peer (`direct`) unless it is created `relayed`. A `direct` tunnel falls back to `relayed` when the two ends
 cannot reach each other, unless it is set direct-only, with
 `mole tunnel add --mode direct --direct-only` or `direct_only` in the API: then the
 connection is refused instead. Turning it on applies to connections made from then on: one

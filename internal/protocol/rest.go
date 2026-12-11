@@ -120,7 +120,7 @@ type CreateTunnelRequest struct {
 	Name     string `json:"name" required:"true"`
 	// Target is the client-local address to dial. It never reaches a consumer.
 	Target string `json:"target" required:"true"`
-	// Mode defaults to "relayed" when empty.
+	// Mode defaults to "direct" when empty (towers before v0.3.0 defaulted to "relayed").
 	Mode TunnelMode `json:"mode,omitempty"`
 	// ProxyProtocol is "v1" or "v2" to send the target a PROXY protocol header with
 	// the end user's address. The target must expect one if set.

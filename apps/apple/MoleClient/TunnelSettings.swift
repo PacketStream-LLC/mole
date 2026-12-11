@@ -288,7 +288,7 @@ struct AddTunnelSheet: View {
         case "relayed": "Relayed: traffic goes through a mole server. It works from anywhere, and neither side learns the other's address."
         case "direct" where directOnly: "Direct: the two sides connect to each other, and never through a mole server. Each side's address is shown to the other."
         case "direct": "Direct: the two sides connect to each other, and fall back to relayed when they cannot. Each side's address is shown to the other."
-        default: "The tower chooses: relayed, where traffic goes through a mole server, unless the tower has that turned off."
+        default: "The tower chooses: direct, where the two sides connect to each other and fall back to relayed when they cannot. Each side's address is shown to the other."
         }
     }
 

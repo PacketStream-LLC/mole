@@ -163,8 +163,13 @@ type TrafficConfig struct {
 	Backend string `json:"backend,omitempty" env:"MOLE_TOWER_TRAFFIC_BACKEND"`
 	// Retention is how long the gorm backend keeps per-minute rows. Zero uses
 	// DefaultTrafficRetention. The kafka backend leaves retention to ClickHouse's TTLs.
-	Retention Duration           `json:"retention,omitempty" env:"MOLE_TOWER_TRAFFIC_RETENTION"`
-	Kafka     TrafficKafkaConfig `json:"kafka"`
+	Retention Duration `json:"retention,omitempty" env:"MOLE_TOWER_TRAFFIC_RETENTION"`
+	// RelayQuotaGiB caps the relayed traffic each owner may use per calendar month
+	// (UTC), in GiB, counted on the leg the consumer reached. Once it is used up new
+	// relayed sessions are refused; peer-to-peer ones are not. Zero is no quota. It needs
+	// traffic this tower can query back.
+	RelayQuotaGiB uint64             `json:"relay_quota_gib,omitempty" env:"MOLE_TOWER_TRAFFIC_RELAY_QUOTA_GIB"`
+	Kafka         TrafficKafkaConfig `json:"kafka"`
 	// ClickHouse is where a kafka-backed tower reads traffic back from, and where
 	// `tower clickhouse-provision` builds the schema. Without hosts traffic is still
 	// streamed but cannot be queried.

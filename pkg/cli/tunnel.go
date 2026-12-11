@@ -170,7 +170,7 @@ func newTunnelAddCmd() *cobra.Command {
 	}
 	resolve := clientFlags(cmd)
 	cmd.Flags().StringVar(&name, "name", "", "tunnel name (defaults to the target's port)")
-	cmd.Flags().StringVar(&mode, "mode", "", "\"relayed\" (default) or \"direct\" for peer-to-peer")
+	cmd.Flags().StringVar(&mode, "mode", "", "\"direct\" for peer-to-peer with a relayed fallback (default), or \"relayed\"")
 	cmd.Flags().StringVar(&clientID, "client", "", "client to define it on (defaults to this one)")
 	cmd.Flags().StringVar(&proxyProtocol, "proxy-protocol", "",
 		"send the target a PROXY protocol header carrying the end user's address: \"v1\" or \"v2\" (default none)")
