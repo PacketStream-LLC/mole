@@ -211,6 +211,13 @@ func (h *hub) agent(id string) (*rpcConn, bool) {
 	return h.lookup(h.servers, h.remoteServers, id)
 }
 
+// allServers returns every connected server, on this tower or another.
+func (h *hub) allServers() []*rpcConn {
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	return all(h.servers, h.remoteServers)
+}
+
 // ingressServers returns the connected servers a client may be given now.
 func (h *hub) ingressServers() []*rpcConn {
 	h.mu.RLock()

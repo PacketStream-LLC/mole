@@ -61,6 +61,17 @@ such as a credit balance. `Charge` runs on the traffic writer's goroutine and is
 once per batch with no retry, so an implementation that can fail keeps the usage and
 retries it itself. A batch the sink refuses is not charged until it is written.
 
+Running out cuts the relayed path. After each `Charge` the tower asks `Allow` again for
+the owners charged; for one refused it calls `CutRelay`, which pushes `relay_cut` with
+the owner's client ids to every server, through the hub, so other towers' servers get
+it too. A server drops those exporters' tickets and forward tokens and closes their
+bridged streams (`dataPlane.cutRelay`); exporters stay attached. The consumer's cached
+ticket then fails, it asks the tower again, and gets peer to peer or the budget's
+refusal. Nothing is acknowledged or remembered: a server that missed the push keeps
+relaying, its next report is charged, and the cut is sent again. `CutRelay` is exported
+for a vendor whose balance changes outside traffic. `Allow` is therefore called per
+owner per batch and must be cheap.
+
 ## Compatibility
 
 - **New client, older tower:** an older tower answers a client's `traffic_report` with

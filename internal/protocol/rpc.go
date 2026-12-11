@@ -75,6 +75,12 @@ const (
 	MsgDrainResponse MessageType = "drain_response"
 	MsgServerEvict   MessageType = "server_evict"
 
+	// MsgRelayCut is pushed by the tower to every server when exporting clients may no
+	// longer use the relayed path, such as an owner whose relay budget ran out. The
+	// server closes their relayed streams and forgets their tickets. A server from
+	// before it ignores it. Never answered.
+	MsgRelayCut MessageType = "relay_cut"
+
 	// MsgTrafficReport is sent by a server with the bytes it relayed per session
 	// since its last report, as deltas, and by an exporting client with the bytes it
 	// served peer to peer. Answered with MsgTrafficReportAck. Which path a report is
@@ -353,4 +359,9 @@ type TrafficReportPayload struct {
 // discard its records.
 type TrafficReportAckPayload struct {
 	Seq uint64 `json:"seq"`
+}
+
+// RelayCutPayload names the exporting clients whose relayed sessions a server must cut.
+type RelayCutPayload struct {
+	ClientIDs []string `json:"client_ids"`
 }

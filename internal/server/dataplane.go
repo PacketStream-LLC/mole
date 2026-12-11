@@ -10,6 +10,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/PacketStream-LLC/mole/internal/logs"
 	"github.com/PacketStream-LLC/mole/internal/protocol"
 	"github.com/PacketStream-LLC/mole/internal/transport"
 	"github.com/PacketStream-LLC/mole/internal/tunnelnet"
@@ -65,6 +66,15 @@ type dataPlane struct {
 	exports map[string]transport.Session
 	// peers caches sessions dialed to peer servers, keyed by transport|address.
 	peers map[string]transport.Session
+	// live holds the relayed streams being bridged, so the tower can have an exporting
+	// client's streams cut.
+	live map[*liveStream]struct{}
+}
+
+// liveStream is one bridged stream: both ends, and the exporting client it reaches.
+type liveStream struct {
+	clientID        string
+	inbound, remote net.Conn
 }
 
 // forwardToken is a tower-authorized hop: which peer may forward, for which tunnel and
@@ -93,6 +103,7 @@ func newDataPlane() *dataPlane {
 		forwardTokens: newTTLStore[forwardToken](ticketTTL),
 		exports:       make(map[string]transport.Session),
 		peers:         make(map[string]transport.Session),
+		live:          make(map[*liveStream]struct{}),
 		traffic:       newTrafficMeter(),
 	}
 }
@@ -341,7 +352,7 @@ func (r *dataPlane) serveInbound(ctx context.Context, stream net.Conn, hello pro
 		hello.SrcAddr, hello.DstAddr = addrString(origin.src), addrString(origin.dst)
 	}
 
-	remote, leg, err := r.route(ctx, hello)
+	remote, leg, clientID, err := r.route(ctx, hello)
 	if err != nil {
 		if hello.Kind != protocol.StreamKindForward {
 			r.traffic.deny(hello, origin, err.Error())
@@ -357,7 +368,49 @@ func (r *dataPlane) serveInbound(ctx context.Context, stream net.Conn, hello pro
 	// A refused stream carried no tunnel bytes, so metering starts after the ack.
 	meter := r.traffic.open(hello, leg, origin)
 	defer meter.close()
+	ls := &liveStream{clientID: clientID, inbound: stream, remote: remote}
+	r.mu.Lock()
+	r.live[ls] = struct{}{}
+	r.mu.Unlock()
+	defer func() {
+		r.mu.Lock()
+		delete(r.live, ls)
+		r.mu.Unlock()
+	}()
 	bridge(stream, remote, meter)
+}
+
+// cutRelay ends the relayed path for the named exporting clients: their tickets and
+// forward tokens are forgotten, so a consumer must ask the tower again, and their
+// streams are closed. The exporters stay attached. A stream being set up as this runs
+// can survive it; the tower cuts again while such a stream reports traffic.
+func (r *dataPlane) cutRelay(cut protocol.RelayCutPayload) {
+	ids := make(map[string]bool, len(cut.ClientIDs))
+	for _, id := range cut.ClientIDs {
+		ids[id] = true
+	}
+	r.tickets.deleteIf(func(t sessionTicket) bool { return ids[t.clientID] })
+	r.forwardTokens.deleteIf(func(t forwardToken) bool { return ids[t.clientID] })
+
+	r.mu.Lock()
+	var closing []*liveStream
+	for ls := range r.live {
+		if ids[ls.clientID] {
+			closing = append(closing, ls)
+		}
+	}
+	r.mu.Unlock()
+	// Off the tower connection's read loop: closing a stream whose peer has stalled
+	// can wait out the transport's write timeout.
+	for _, ls := range closing {
+		go func() {
+			_ = ls.inbound.Close()
+			_ = ls.remote.Close()
+		}()
+	}
+	if len(closing) > 0 {
+		logs.Warnf("cut %d relayed stream(s): the tower ended the relayed path for their exporting client", len(closing))
+	}
 }
 
 // consumerOrigin is the connection's own addresses, unless the tower trusted this
@@ -382,35 +435,37 @@ func (r *dataPlane) consumerOrigin(stream net.Conn, hello protocol.StreamHello) 
 // route authorizes an inbound stream and returns the far end plus the client leg this
 // server carries, for traffic accounting. A consumer presents its tower-minted ticket. A
 // peer server presents a forward token, because it cannot check the ticket it carries.
-func (r *dataPlane) route(ctx context.Context, hello protocol.StreamHello) (net.Conn, protocol.TrafficLeg, error) {
+// The exporting client's id is returned too, for cutRelay.
+func (r *dataPlane) route(ctx context.Context, hello protocol.StreamHello) (net.Conn, protocol.TrafficLeg, string, error) {
 	if hello.Kind == protocol.StreamKindForward {
-		remote, err := r.routeForwarded(ctx, hello)
-		return remote, protocol.TrafficLegExporter, err
+		remote, clientID, err := r.routeForwarded(ctx, hello)
+		return remote, protocol.TrafficLegExporter, clientID, err
 	}
 
 	tk, ok := r.validate(hello.Ticket, hello.TunnelID)
 	if !ok {
-		return nil, "", fmt.Errorf("invalid ticket")
+		return nil, "", "", fmt.Errorf("invalid ticket")
 	}
 	// The exporter holds its session on another server.
 	if tk.forward != nil {
 		remote, err := r.forwardToPeer(ctx, hello, *tk.forward)
-		return remote, protocol.TrafficLegConsumer, err
+		return remote, protocol.TrafficLegConsumer, tk.clientID, err
 	}
 	remote, err := r.openToExporter(ctx, hello, tk.clientID)
-	return remote, protocol.TrafficLegBoth, err
+	return remote, protocol.TrafficLegBoth, tk.clientID, err
 }
 
 // routeForwarded never forwards again; see maxForwardHops.
-func (r *dataPlane) routeForwarded(ctx context.Context, hello protocol.StreamHello) (net.Conn, error) {
+func (r *dataPlane) routeForwarded(ctx context.Context, hello protocol.StreamHello) (net.Conn, string, error) {
 	if hello.Hops > maxForwardHops {
-		return nil, fmt.Errorf("forwarded stream exceeded the %d-hop limit", maxForwardHops)
+		return nil, "", fmt.Errorf("forwarded stream exceeded the %d-hop limit", maxForwardHops)
 	}
 	clientID, ok := r.validateForward(hello.ForwardToken, hello.TunnelID)
 	if !ok {
-		return nil, fmt.Errorf("invalid forward token")
+		return nil, "", fmt.Errorf("invalid forward token")
 	}
-	return r.openToExporter(ctx, hello, clientID)
+	remote, err := r.openToExporter(ctx, hello, clientID)
+	return remote, clientID, err
 }
 
 // openToExporter re-presents the consumer's ticket, because the exporter validates

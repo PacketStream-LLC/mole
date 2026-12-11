@@ -46,6 +46,17 @@ func (s *ttlStore[V]) take(key string) (V, bool) {
 	return v, ok
 }
 
+// deleteIf drops every entry drop says to.
+func (s *ttlStore[V]) deleteIf(drop func(V) bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for k, e := range s.entries {
+		if drop(e.value) {
+			delete(s.entries, k)
+		}
+	}
+}
+
 func (s *ttlStore[V]) len() int {
 	s.mu.Lock()
 	defer s.mu.Unlock()

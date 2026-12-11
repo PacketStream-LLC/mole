@@ -87,6 +87,7 @@ func (n *Server) Run(ctx context.Context) error {
 	towerclient.On(handlers, protocol.MsgBrokerOffer, n.data.recordOffer)
 	towerclient.On(handlers, protocol.MsgAttachOffer, n.data.recordAttachOffer)
 	towerclient.On(handlers, protocol.MsgForwardOffer, n.data.recordForwardOffer)
+	towerclient.On(handlers, protocol.MsgRelayCut, n.data.cutRelay)
 	if err := client.Open(ctx, n.hello(), handlers); err != nil {
 		return fmt.Errorf("connect server: %w", err)
 	}

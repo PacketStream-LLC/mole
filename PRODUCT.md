@@ -72,7 +72,9 @@ A Tunnel has a mode:
 - **`relayed`:** traffic travels through a Server.
 
 The relayed path costs the operator bandwidth, so a Tower can cap what each owner
-relays (a monthly quota) or draw it from a credit system of its own.
+relays (a monthly quota) or draw it from a credit system of its own. An owner that
+has run out has no relayed path: its relayed sessions are cut and its Tunnels work
+only over P2P.
 
 ## Clients
 

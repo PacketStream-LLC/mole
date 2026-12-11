@@ -236,9 +236,10 @@ The tower takes the same settings (`proxy_protocol`, `trusted_proxies`,
 ## Relay quota
 
 A tower can cap the relayed traffic each owner uses per calendar month (UTC). Once an
-owner has used it up, new relayed sessions to its tunnels are refused with a message
-that says so; sessions already open run on, and peer-to-peer sessions are not
-affected. A `direct` tunnel then works only where peer to peer does.
+owner has used it up it has no relayed path until the next month: new relayed sessions
+to its tunnels are refused with a message that says so, and the ones open are cut.
+Peer-to-peer sessions are not affected, so a `direct` tunnel works wherever peer to
+peer does, and a `relayed` one not at all.
 
 | Setting | Env | Default |
 |---|---|---|
@@ -250,8 +251,11 @@ affected. A `direct` tunnel then works only where peer to peer does.
   tower's own database, or Kafka with ClickHouse hosts. The tower refuses to start
   otherwise. With the tower's own database, keep `traffic.retention` at `744h` (31
   days) or more, or the start of a long month is pruned before the month ends.
-- Each owner's usage is read at most every 30 seconds, so an owner can overrun the
-  quota by what it relays in that time.
+- The cut follows the traffic reports, so an owner overruns the quota by what it
+  relays in about one report interval (15 seconds by default). In a cluster a tower
+  learns what another tower counted within 30 seconds.
+- Cutting needs servers that know how: an older server keeps its open sessions, and
+  only new ones are refused.
 - When the backend cannot be read, relayed sessions are allowed and the tower logs a
   warning.
 

@@ -22,7 +22,7 @@ func TestForwardedStreamIsNeverForwardedAgain(t *testing.T) {
 		Token:        "forward-token",
 	})
 
-	_, _, err := r.route(context.Background(), protocol.StreamHello{
+	_, _, _, err := r.route(context.Background(), protocol.StreamHello{
 		Kind:         protocol.StreamKindForward,
 		TunnelID:     "tunnel-1",
 		ForwardToken: "forward-token",
@@ -114,7 +114,7 @@ func TestUnauthorizedForwardIsRejected(t *testing.T) {
 		{"a made-up token", "not-a-token-the-tower-issued"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			_, _, err := r.route(context.Background(), protocol.StreamHello{
+			_, _, _, err := r.route(context.Background(), protocol.StreamHello{
 				Kind:         protocol.StreamKindForward,
 				TunnelID:     "tunnel-1",
 				ForwardToken: tc.token,

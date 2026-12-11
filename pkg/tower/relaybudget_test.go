@@ -60,15 +60,38 @@ func TestQuotaBudget(t *testing.T) {
 	if err := q.Allow(ctx, "a"); err != nil || fq.calls != 1 {
 		t.Fatalf("within the refresh window the cached usage should answer: err %v, calls %d", err, fq.calls)
 	}
+	// What is charged in between is counted at once, without asking the store.
+	q.Charge(ctx, map[string]uint64{"a": 1, "unread": 1 << 40})
+	if err := q.Allow(ctx, "a"); err == nil || fq.calls != 1 {
+		t.Fatalf("a charge that crosses the quota should refuse at once: err %v, calls %d", err, fq.calls)
+	}
 	now = now.Add(quotaRefresh)
 	if err := q.Allow(ctx, "a"); err == nil {
 		t.Fatal("a used-up quota allowed a relayed session")
 	}
 
-	// A store that cannot answer does not take every tunnel down.
-	fq.err = errors.New("down")
+	// A store that trails what was charged does not give the quota back.
+	fq.used = 0
 	now = now.Add(quotaRefresh)
+	if err := q.Allow(ctx, "a"); err == nil {
+		t.Fatal("a lagging store read lowered the usage already charged")
+	}
+
+	// A store that cannot answer does not take every tunnel down, and is not asked
+	// again for every session.
+	fq.err = errors.New("down")
+	calls := fq.calls
 	if err := q.Allow(ctx, "b"); err != nil {
 		t.Fatalf("an unreadable quota refused: %v", err)
+	}
+	if _ = q.Allow(ctx, "b"); fq.calls != calls+1 {
+		t.Fatalf("a failed read was repeated at once: %d calls, want %d", fq.calls, calls+1)
+	}
+
+	// A new month starts from nothing.
+	fq.err, fq.used = nil, 0
+	now = time.Date(2027, 1, 1, 0, 0, 5, 0, time.UTC)
+	if err := q.Allow(ctx, "a"); err != nil {
+		t.Fatalf("last month's usage refused this month: %v", err)
 	}
 }
