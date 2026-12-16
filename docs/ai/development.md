@@ -42,8 +42,23 @@ VERSION=0.2.0 apps/apple/MoleClient/make-app.sh   # build/Mole.app, both archite
 ```
 
 The script signs ad hoc unless `SIGN_IDENTITY` names a certificate, so it never picks
-one from the keychain on its own. No workflow builds the app, and releases do not carry
-it: that waits on a Developer ID certificate for the team, to notarize it with.
+one from the keychain on its own.
+
+A release's app is built by hand, after the tag, on a Mac that has the team's Developer ID
+certificate in its keychain and an account on the team signed in to Xcode. The team is
+`NUP54B832L` unless `TEAM` says otherwise:
+
+```sh
+VERSION=0.3.1 apps/apple/MoleClient/release-app.sh    # build/release/Mole.dmg
+gh release upload v0.3.1 build/release/Mole.dmg
+```
+
+`release-app.sh` signs with that certificate, stops unless the app and the CLI in it both
+carry the team's id, has Apple notarize the app through Xcode's account, and puts the
+stapled app in a disk image laid out by Finder (it asks once to control Finder). No
+workflow does this and no signing or notary secret is kept anywhere: a notary key belongs
+to one Apple team, and submitting under another team's key puts that account at risk.
+`Mole.dmg` is not in `SHA256SUMS`.
 
 ## The tray
 
