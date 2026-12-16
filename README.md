@@ -40,7 +40,12 @@ settings it takes.
   [releases](https://github.com/PacketStream-LLC/mole/releases) yourself, or
   `go install github.com/PacketStream-LLC/mole/cmd/mole@latest`.
   On Windows, `mole-tray-windows-amd64.exe` from the same release, kept next to
-  `mole.exe`, puts mole in the system tray.
+  `mole.exe`, puts mole in the system tray. On a Mac, `Mole.dmg` from the same release is
+  the menu bar app, with its own copy of the client.
+
+  `mole update check` says whether a newer release is out. Run the installer again to
+  take it; the sign-in is kept. The Mac app looks once a day (General settings) and
+  offers the new `Mole.dmg`.
 - **Tower and server:** the `ghcr.io/packetstream-llc/mole-server` image, tagged with the
   release version (`0.1.0`, `0.1`) and `latest`.
 

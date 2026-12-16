@@ -152,6 +152,58 @@ import SwiftUI
         }
     }
 
+    // MARK: Updates
+
+    /// What `mole update check --json --asset Mole.dmg` says: a release counts once it carries the app.
+    struct Update: Decodable, Equatable {
+        let latest: String
+        let available: Bool
+        let url: URL
+    }
+
+    enum UpdateState: Equatable {
+        case unknown, checking
+        case checked(Update)
+        case failed(String)
+    }
+
+    private(set) var update = UpdateState.unknown
+
+    /// On, the app looks for a newer release as it opens and once a day.
+    var checksForUpdates: Bool = UserDefaults.standard.object(forKey: "updates.automatic") as? Bool ?? true {
+        didSet {
+            UserDefaults.standard.set(checksForUpdates, forKey: "updates.automatic")
+            if checksForUpdates { Task { await checkForUpdate() } }
+        }
+    }
+
+    /// The newer release the last check that worked found: a check under way, or one that failed, does not take it back.
+    private(set) var newerRelease: Update?
+
+    func checkForUpdate() async {
+        guard update != .checking else { return }
+        update = .checking
+        let r = await run(["update", "check", "--json", "--asset", "Mole.dmg"])
+        if r.ok, let found = try? JSONDecoder().decode(Update.self, from: Data(r.out.utf8)) {
+            update = .checked(found)
+            newerRelease = found.available ? found : nil
+        } else {
+            let why = Self.reason(r.said)
+            update = .failed(why.isEmpty ? "The mole CLI did not run." : why)
+        }
+    }
+
+    /// Runs for as long as the app does.
+    func watchForUpdates() async {
+        while !Task.isCancelled {
+            if checksForUpdates { await checkForUpdate() }
+            // A check that failed (offline as the app opened) is tried again within the hour.
+            var wait = Duration.seconds(24 * 60 * 60)
+            if case .failed = update { wait = .seconds(60 * 60) }
+            try? await Task.sleep(for: wait)
+        }
+    }
+
     private let cli = Bundle.main.bundleURL.appending(path: "Contents/Helpers/mole")
     private var process: Process?
     /// Daemons stopped for a restart that have not exited yet: nothing else may start the next one meanwhile.

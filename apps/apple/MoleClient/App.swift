@@ -8,6 +8,7 @@ struct MoleApp: App {
     init() {
         // Signed in, the daemon starts with the app; signed out, it says so and waits.
         Task { @MainActor in await Mole.shared.refresh() }
+        Task { @MainActor in await Mole.shared.watchForUpdates() }
     }
 
     var body: some Scene {

@@ -40,6 +40,7 @@ func newClientCmd() *cobra.Command {
 	cmd.AddCommand(newTrafficCmd())
 	cmd.AddCommand(newUnregisterCmd())
 	cmd.AddCommand(newRenameCmd())
+	cmd.AddCommand(newUpdateCmd())
 	return cmd
 }
 

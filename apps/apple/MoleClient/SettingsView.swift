@@ -131,6 +131,22 @@ struct GeneralSettings: View {
                 LabeledContent("Version") {
                     Text(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "—").textSelection(.enabled)
                 }
+                Toggle("Check for updates automatically", isOn: $mole.checksForUpdates)
+                LabeledContent {
+                    if let newer = mole.newerRelease {
+                        Button("Download…") { NSWorkspace.shared.open(newer.url) }
+                    }
+                    Button("Check Now") { Task { await mole.checkForUpdate() } }
+                        .disabled(mole.update == .checking)
+                } label: {
+                    Text("Check for updates")
+                    switch mole.update {
+                    case .unknown: EmptyView()
+                    case .checking: Text("Checking…")
+                    case .checked(let found): Text(found.available ? "mole \(found.latest) is available." : "mole is up to date.")
+                    case .failed(let why): Text(why).foregroundStyle(.red)
+                    }
+                }
             }
         }
         .formStyle(.grouped)

@@ -31,6 +31,13 @@ struct MenuPanel: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
 
+            if let newer = mole.newerRelease {
+                Button { NSWorkspace.shared.open(newer.url) } label: {
+                    Label("mole \(newer.latest) is available", systemImage: "arrow.down.circle").frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .buttonStyle(.borderless).font(.callout)
+            }
+
             if mole.signedOut {
                 Button { show(Setup.windowID) } label: {
                     Label("Sign In…", systemImage: "person.crop.circle.badge.plus").frame(maxWidth: .infinity)

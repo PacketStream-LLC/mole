@@ -60,6 +60,12 @@ workflow does this and no signing or notary secret is kept anywhere: a notary ke
 to one Apple team, and submitting under another team's key puts that account at risk.
 `Mole.dmg` is not in `SHA256SUMS`.
 
+The app finds a newer release by running `mole update check --json --asset Mole.dmg`: as
+it opens and once a day while "Check for updates automatically" is on, and from "Check
+Now". A release counts only once it carries `Mole.dmg`, so a tag whose app has not been
+uploaded yet is not offered. The app opens the download in the browser and replaces
+nothing itself.
+
 ## The tray
 
 `cmd/mole-tray` is the same idea for Windows, and builds for Linux (StatusNotifierItem):
