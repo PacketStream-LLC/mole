@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/PacketStream-LLC/mole/internal/model"
+	"github.com/PacketStream-LLC/mole/internal/protocol"
 	"github.com/PacketStream-LLC/mole/pkg/ownership"
 )
 
@@ -73,6 +74,7 @@ func (s *Server) sweepServers(ctx context.Context, now time.Time, grace time.Dur
 			Delete(&model.Server{})
 		if result.Error == nil && result.RowsAffected == 1 {
 			_ = s.own.Unregister(ctx, ownership.KindServer, id)
+			_ = deleteZeroRating(s.db.WithContext(ctx), protocol.ZeroRatingServer, id)
 		}
 	}
 }

@@ -11,6 +11,7 @@ const titles: Record<string, string> = {
   "/servers": "Servers",
   "/users": "Users",
   "/tokens": "Tokens",
+  "/zero-rating": "Zero-rating",
 };
 
 /**

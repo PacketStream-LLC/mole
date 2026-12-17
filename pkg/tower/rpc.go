@@ -424,11 +424,6 @@ func (s *Server) handleBrokerRequest(ctx context.Context, req *rpcConn, env prot
 		s.sendError(req, env.ID, relayDisabledReason(tunnel.Mode))
 		return
 	}
-	// The tunnel's owner pays for the relayed path, whoever consumes it.
-	if err := s.allowRelay(ctx, tunnel.ClientID); err != nil {
-		s.sendError(req, env.ID, err.Error())
-		return
-	}
 	s.brokerRelayed(ctx, req, env, tunnel)
 }
 
@@ -521,7 +516,7 @@ func (s *Server) brokerPeerToPeer(ctx context.Context, req *rpcConn, env protoco
 	}
 
 	// No server: that is what marks the session peer-to-peer when its exporter reports it.
-	s.recordRelayedSession(sessionID, req, tunnel, "", "")
+	s.recordRelayedSession(sessionID, req, tunnel, "", "", false)
 
 	resp := protocol.BrokerResponsePayload{
 		SessionID: sessionID,
@@ -548,6 +543,16 @@ func (s *Server) brokerRelayed(ctx context.Context, req *rpcConn, env protocol.E
 		return
 	}
 
+	// The tunnel's owner pays for the relayed path, whoever consumes it, unless an admin
+	// zero-rated someone on it. Which servers carry it is known only here.
+	zeroRated := s.zeroRated(ctx, req, tunnel.ClientID, entry.id, exporterSrv.id)
+	if !zeroRated {
+		if err := s.allowRelay(ctx, tunnel.ClientID); err != nil {
+			s.sendError(req, env.ID, err.Error())
+			return
+		}
+	}
+
 	endpoints := entry.dialableEndpoints(req)
 	if len(endpoints) == 0 {
 		s.sendError(req, env.ID, "no tunnel transport supported by both the consumer and the server")
@@ -568,12 +573,13 @@ func (s *Server) brokerRelayed(ctx context.Context, req *rpcConn, env protocol.E
 		ClientID: tunnel.ClientID,
 
 		TrustOrigin: req.admin,
+		ZeroRated:   zeroRated,
 	}
 
 	// A mesh hop is authorized before the entry server gets the offer: it may dial at
 	// once, and the receiving server must be able to validate the forward.
 	if entry.id != exporterSrv.id {
-		fwd, err := s.authorizeForward(ctx, entry, exporterSrv, tunnel)
+		fwd, err := s.authorizeForward(ctx, entry, exporterSrv, tunnel, zeroRated)
 		if err != nil {
 			s.sendError(req, env.ID, err.Error())
 			return
@@ -593,7 +599,7 @@ func (s *Server) brokerRelayed(ctx context.Context, req *rpcConn, env protocol.E
 	if offer.Forward != nil {
 		peerID = offer.Forward.ServerID
 	}
-	s.recordRelayedSession(sessionID, req, tunnel, entry.id, peerID)
+	s.recordRelayedSession(sessionID, req, tunnel, entry.id, peerID, zeroRated)
 
 	resp := protocol.BrokerResponsePayload{
 		SessionID: sessionID,
@@ -612,7 +618,7 @@ func (s *Server) brokerRelayed(ctx context.Context, req *rpcConn, env protocol.E
 // address is public, so the receiving server takes the peer's id and the exporter it
 // may reach from the tower's offer, matched by token. The token is scoped to one
 // tunnel and one exporting client.
-func (s *Server) authorizeForward(ctx context.Context, from, to *rpcConn, tunnel model.Tunnel) (*protocol.ForwardInstruction, error) {
+func (s *Server) authorizeForward(ctx context.Context, from, to *rpcConn, tunnel model.Tunnel, zeroRated bool) (*protocol.ForwardInstruction, error) {
 	// entryServerFor only returns a distinct peer; this guards other callers against a
 	// self-hop cycle.
 	if from.id == to.id {
@@ -630,6 +636,7 @@ func (s *Server) authorizeForward(ctx context.Context, from, to *rpcConn, tunnel
 		TunnelID:     tunnel.ID,
 		ClientID:     tunnel.ClientID,
 		Token:        token,
+		ZeroRated:    zeroRated,
 	})
 	// The receiving server must record the token before the forwarding server is released.
 	if err := to.sendOfferAndWait(ctx, token, offerPayload, protocol.MsgForwardOffer); err != nil {

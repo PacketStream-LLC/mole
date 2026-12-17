@@ -10,6 +10,7 @@ import {
   useDeleteTunnel,
   useRenameClient,
   useServers,
+  useSetZeroRating,
   useTowerInfo,
   useTunnels,
 } from "@/api/hooks";
@@ -19,6 +20,7 @@ import { DataTable, EmptyState, type Column } from "@/components/DataTable";
 import { Page } from "@/components/Page";
 import { Status } from "@/components/Status";
 import { Traffic } from "@/components/Traffic";
+import { ZeroRatingButton } from "@/components/ZeroRatingButton";
 import { Alert, AlertDescription, AlertTitle } from "@/components/reui/alert";
 import { Badge } from "@/components/reui/badge";
 import { Button } from "@/components/ui/button";
@@ -50,6 +52,7 @@ export function ClientDetailPage() {
   const delTunnel = useDeleteTunnel();
   const create = useCreateTunnel();
   const rename = useRenameClient();
+  const zeroRating = useSetZeroRating();
 
   const client = clients.data?.clients?.find((c) => c.id === id);
 
@@ -165,14 +168,23 @@ export function ClientDetailPage() {
 
   return (
     <Page>
-      <div className="flex items-center justify-between gap-3">
+      <div className="flex flex-wrap items-center justify-between gap-3">
         <Button asChild variant="ghost" size="sm" className="w-fit">
           <Link to="/clients">
             <ArrowLeftIcon data-icon="inline-start" />
             Back to clients
           </Link>
         </Button>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          {info.data?.admin === true && (
+            <ZeroRatingButton
+              subject={`client ${client.name || client.id}`}
+              covers="this client consumes or exports"
+              zeroRated={client.zero_rated === true}
+              disabled={zeroRating.isPending}
+              onChange={(on) => zeroRating.mutate({ on, kind: "client", id: client.id })}
+            />
+          )}
           <Button variant="outline" size="sm" onClick={() => setRenaming(true)}>
             <PencilIcon data-icon="inline-start" />
             Rename
@@ -202,6 +214,13 @@ export function ClientDetailPage() {
           <TriangleAlertIcon />
           <AlertTitle>That client was not deleted</AlertTitle>
           <AlertDescription>{delClient.error.message}</AlertDescription>
+        </Alert>
+      )}
+      {zeroRating.error && (
+        <Alert variant="destructive">
+          <TriangleAlertIcon />
+          <AlertTitle>The zero-rating change did not apply</AlertTitle>
+          <AlertDescription>{zeroRating.error.message}</AlertDescription>
         </Alert>
       )}
       {delTunnel.error && (
@@ -325,6 +344,7 @@ function ClientSummary({
           )}
           {/* An ephemeral client that vanished is a closed browser tab, not an outage. */}
           {client.ephemeral && <Badge variant="secondary">ephemeral</Badge>}
+          {client.zero_rated && <Badge variant="secondary">zero-rated</Badge>}
         </div>
         <p className="text-muted-foreground max-w-3xl text-sm">
           {consequence(client, blocked)}
@@ -344,6 +364,14 @@ function ClientSummary({
             <dd className="text-foreground min-w-0 font-mono text-xs break-all">
               {client.owner_id}
             </dd>
+          </div>
+        )}
+
+        {/* The account a zero rating of kind "user" names. */}
+        {client.user_id && (
+          <div className="flex min-w-0 items-baseline gap-1.5">
+            <dt>Signed in as</dt>
+            <dd className="text-foreground min-w-0 font-mono text-xs break-all">{client.user_id}</dd>
           </div>
         )}
 

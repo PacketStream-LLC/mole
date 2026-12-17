@@ -86,6 +86,7 @@ type wireSession struct {
 	ConsumerRole     protocol.Role `json:"consumer_role"`
 	EntryServerID    string        `json:"entry_server_id"`
 	PeerServerID     string        `json:"peer_server_id,omitempty"`
+	ZeroRated        bool          `json:"zero_rated,omitempty"`
 	Resolved         bool          `json:"resolved,omitempty"`
 	OwnerID          string        `json:"owner_id,omitempty"`
 	ConsumerOwnerID  string        `json:"consumer_owner_id,omitempty"`
@@ -95,7 +96,7 @@ func toWire(rs relayedSession) wireSession {
 	return wireSession{
 		TunnelID: rs.tunnelID, ExporterClientID: rs.exporterClientID,
 		ConsumerID: rs.consumerID, ConsumerRole: rs.consumerRole,
-		EntryServerID: rs.entryServerID, PeerServerID: rs.peerServerID,
+		EntryServerID: rs.entryServerID, PeerServerID: rs.peerServerID, ZeroRated: rs.zeroRated,
 		Resolved: rs.resolved, OwnerID: rs.ownerID, ConsumerOwnerID: rs.consumerOwnerID,
 	}
 }
@@ -104,7 +105,7 @@ func (w wireSession) session() relayedSession {
 	return relayedSession{
 		tunnelID: w.TunnelID, exporterClientID: w.ExporterClientID,
 		consumerID: w.ConsumerID, consumerRole: w.ConsumerRole,
-		entryServerID: w.EntryServerID, peerServerID: w.PeerServerID,
+		entryServerID: w.EntryServerID, peerServerID: w.PeerServerID, zeroRated: w.ZeroRated,
 		resolved: w.Resolved, ownerID: w.OwnerID, consumerOwnerID: w.ConsumerOwnerID,
 		touched: time.Now(),
 	}

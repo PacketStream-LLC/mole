@@ -93,8 +93,8 @@ func TestForwardTokenIsScopedToItsTunnel(t *testing.T) {
 	if _, ok := r.validateForward("forward-token", "tunnel-1"); !ok {
 		t.Fatal("the tunnel the tower authorized was rejected")
 	}
-	if clientID, ok := r.validateForward("forward-token", "tunnel-2"); ok {
-		t.Errorf("a forward token authorized a different tunnel, reaching %q", clientID)
+	if tk, ok := r.validateForward("forward-token", "tunnel-2"); ok {
+		t.Errorf("a forward token authorized a different tunnel, reaching %q", tk.clientID)
 	}
 	if _, ok := r.validateForward("not-a-token-the-tower-issued", "tunnel-1"); ok {
 		t.Error("an unissued forward token was accepted: any peer could reach any exporter")

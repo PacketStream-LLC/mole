@@ -70,6 +70,7 @@ func ExecuteServer() error {
 	root.AddCommand(newServerCmd())
 	root.AddCommand(newUsersCmd())
 	root.AddCommand(newTokensCmd())
+	root.AddCommand(newZeroRatingCmd())
 	addVerboseFlag(root)
 	return root.Execute()
 }

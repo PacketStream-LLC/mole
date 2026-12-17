@@ -18,6 +18,7 @@ import { TunnelDetailPage } from "./pages/TunnelDetailPage";
 import { TunnelsPage } from "./pages/TunnelsPage";
 import { TokensPage } from "./pages/TokensPage";
 import { UsersPage } from "./pages/UsersPage";
+import { ZeroRatingPage } from "./pages/ZeroRatingPage";
 
 
 export function App() {
@@ -44,6 +45,7 @@ export function App() {
               of redirecting. */}
           <Route path="/users" element={<UsersPage />} />
           <Route path="/tokens" element={<TokensPage />} />
+          <Route path="/zero-rating" element={<ZeroRatingPage />} />
           <Route path="*" element={<Navigate to="/" replace />} />
         </Route>
       )}

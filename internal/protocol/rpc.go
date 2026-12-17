@@ -221,6 +221,9 @@ type BrokerOfferPayload struct {
 	// DstAddr. The tower sets it only for a consumer with an administrative
 	// credential, such as a front proxy. Otherwise the connection's address is used.
 	TrustOrigin bool `json:"trust_origin,omitempty"`
+	// ZeroRated marks a relayed session its owner is not billed for: a relay cut leaves
+	// it open, and the server says so in its traffic records.
+	ZeroRated bool `json:"zero_rated,omitempty"`
 }
 
 // ForwardInstruction tells the consumer's entry server which peer to forward
@@ -247,6 +250,8 @@ type ForwardOfferPayload struct {
 	ClientID string `json:"client_id"`
 	// Token is the one-time credential the forwarding server will present.
 	Token string `json:"token"`
+	// ZeroRated is as in BrokerOfferPayload.
+	ZeroRated bool `json:"zero_rated,omitempty"`
 }
 
 // BrokerResponsePayload gives the consumer what it needs to connect.
@@ -349,6 +354,9 @@ type TrafficRecord struct {
 	// says why.
 	StreamsDenied uint32 `json:"streams_denied,omitempty"`
 	DenyReason    string `json:"deny_reason,omitempty"`
+	// ZeroRated repeats what the tower's offer said, for a tower that has since
+	// forgotten the session.
+	ZeroRated bool `json:"zero_rated,omitempty"`
 }
 
 // TrafficReportPayload carries a server's relayed traffic for one report
@@ -366,7 +374,8 @@ type TrafficReportAckPayload struct {
 	Seq uint64 `json:"seq"`
 }
 
-// RelayCutPayload names the exporting clients whose relayed sessions a server must cut.
+// RelayCutPayload names the exporting clients whose relayed sessions a server must cut. Zero-rated
+// sessions stay open.
 type RelayCutPayload struct {
 	ClientIDs []string `json:"client_ids"`
 }

@@ -23,6 +23,21 @@ const (
 	PathP2P     = "p2p"
 )
 
+// Ratings of relayed traffic. Standard is stored as an empty string, which is what rows
+// from before zero-rating hold; peer-to-peer rows are standard too, and billed by neither.
+const (
+	RatingStandard = "standard"
+	RatingZero     = "zero"
+)
+
+// storedRating is the stored form of a rating a query names.
+func storedRating(rating string) string {
+	if rating == RatingStandard {
+		return ""
+	}
+	return rating
+}
+
 // Event is one attributed traffic delta: the bytes one server relayed for one session
 // and leg over one report window, or the bytes an exporting client reported serving
 // peer to peer.
@@ -35,6 +50,8 @@ type Event struct {
 	Leg       protocol.TrafficLeg
 	// Path is PathRelayed or PathP2P.
 	Path string
+	// Rating is RatingZero for relayed bytes the owner is not billed for, or empty.
+	Rating string
 
 	ExporterClientID string
 	OwnerID          string
@@ -92,6 +109,7 @@ const (
 	DimSession    Dim = "session"
 	DimLeg        Dim = "leg"
 	DimType       Dim = "type"
+	DimRating     Dim = "rating"
 	DimSrcIP      Dim = "src_ip"
 	DimDstIP      Dim = "dst_ip"
 	DimProtocol   Dim = "protocol"
@@ -112,10 +130,10 @@ func ParseDims(names []string) ([]Dim, error) {
 				continue
 			}
 			switch d {
-			case DimTunnel, DimConsumer, DimServer, DimOwner, DimSession, DimLeg, DimType,
+			case DimTunnel, DimConsumer, DimServer, DimOwner, DimSession, DimLeg, DimType, DimRating,
 				DimSrcIP, DimDstIP, DimProtocol, DimDenyReason:
 			default:
-				return nil, fmt.Errorf("unknown group_by %q: use tunnel, consumer, server, owner, session, leg, type, "+
+				return nil, fmt.Errorf("unknown group_by %q: use tunnel, consumer, server, owner, session, leg, type, rating, "+
 					"src_ip, dst_ip, protocol or deny_reason", d)
 			}
 			if !seen[d] {
@@ -147,6 +165,8 @@ type Query struct {
 	Legs []protocol.TrafficLeg
 	// Path restricts the rows to PathRelayed or PathP2P; empty counts both.
 	Path string
+	// Rating restricts the rows to RatingStandard or RatingZero; empty counts both.
+	Rating string
 
 	// Scope restricts the rows to ones whose exporter OR consumer belongs to one of
 	// these owners. Nil means unrestricted, for an admin; an empty, non-nil slice
@@ -165,6 +185,7 @@ type Row struct {
 	SessionID     string
 	Leg           string
 	Type          string
+	Rating        string
 	SrcIP         string
 	DstIP         string
 	Protocol      string
@@ -200,6 +221,7 @@ var dimColumns = map[Dim]string{
 	DimSession:  "session_id",
 	DimLeg:      "leg",
 	DimType:     "path",
+	DimRating:   "rating",
 
 	DimSrcIP:      "src_ip",
 	DimDstIP:      "dst_ip",
@@ -223,6 +245,10 @@ func (r *Row) setDim(d Dim, v string) {
 		r.Leg = v
 	case DimType:
 		r.Type = v
+	case DimRating:
+		if r.Rating = v; v == "" {
+			r.Rating = RatingStandard
+		}
 	case DimSrcIP:
 		r.SrcIP = v
 	case DimDstIP:

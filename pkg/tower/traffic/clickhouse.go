@@ -105,6 +105,7 @@ var chRawColumns = []chColumn{
 	{"streams_denied", "UInt32", ""},
 	{"deny_reason", "LowCardinality(String)", ""},
 	chPathColumn,
+	chRatingColumn,
 }
 
 // chPathColumn is last in both tables and defaulted, so ALTER ... ADD COLUMN on a
@@ -112,6 +113,12 @@ var chRawColumns = []chColumn{
 // with every existing row relayed. It is not in the per-minute sorting key: a p2p row has
 // an empty server_id, so it never shares a key with a relayed row.
 var chPathColumn = chColumn{"path", "LowCardinality(String) DEFAULT 'relayed'", ""}
+
+// chRatingColumn comes after path for the same reason: it is what ALTER gives a
+// deployment from before zero-rating, with every existing row standard (empty). It ends
+// the per-minute sorting key, since one tunnel and consumer can have traffic of both
+// ratings in a minute. A column added to a sorting key may not have a default.
+var chRatingColumn = chColumn{"rating", "LowCardinality(String)", ""}
 
 var chAggColumns = []chColumn{
 	{"bucket", "DateTime('UTC')", ""},
@@ -127,6 +134,7 @@ var chAggColumns = []chColumn{
 	{"streams_closed", "UInt64", ""},
 	{"streams_denied", "UInt64", ""},
 	chPathColumn,
+	chRatingColumn,
 }
 
 func chColumns(cols []chColumn, withCodec bool) string {
@@ -183,7 +191,7 @@ func (g *ClickHouseDDLGenerator) GenerateProvisionAll() string {
 )
     ENGINE = ReplicatedSummingMergeTree((bytes_up, bytes_down, streams_opened, streams_closed, streams_denied))
         PARTITION BY toYYYYMM(bucket)
-        ORDER BY (owner_id, tunnel_id, consumer_id, consumer_owner_id, server_id, leg, bucket)
+        ORDER BY (owner_id, tunnel_id, consumer_id, consumer_owner_id, server_id, leg, bucket, rating)
         TTL bucket + INTERVAL %d DAY;
 
 `, g.qualified(aggLocal), g.Cluster, chColumns(chAggColumns, true), chAggRetentionDays)
@@ -233,7 +241,8 @@ func (g *ClickHouseDDLGenerator) GenerateProvisionAll() string {
     deny_reason String,
     window_start_ms Int64,
     window_end_ms Int64,
-    path String
+    path String,
+    rating String
 )
     ENGINE = Kafka
     SETTINGS
@@ -254,14 +263,14 @@ func (g *ClickHouseDDLGenerator) GenerateProvisionAll() string {
     TO %s
     AS SELECT
         toStartOfMinute(window_end) AS bucket,
-        owner_id, tunnel_id, consumer_id, consumer_owner_id, server_id, leg, path,
+        owner_id, tunnel_id, consumer_id, consumer_owner_id, server_id, leg, path, rating,
         sum(bytes_up) AS bytes_up,
         sum(bytes_down) AS bytes_down,
         sum(toUInt64(streams_opened)) AS streams_opened,
         sum(toUInt64(streams_closed)) AS streams_closed,
         sum(toUInt64(streams_denied)) AS streams_denied
     FROM %s
-    GROUP BY bucket, owner_id, tunnel_id, consumer_id, consumer_owner_id, server_id, leg, path;
+    GROUP BY bucket, owner_id, tunnel_id, consumer_id, consumer_owner_id, server_id, leg, path, rating;
 
 `, g.qualified(aggMV), g.Cluster, g.qualified(aggLocal), g.qualified(rawLocal))
 	if g.DropTables {
@@ -276,7 +285,8 @@ func (g *ClickHouseDDLGenerator) GenerateProvisionAll() string {
         exporter_client_id, owner_id, consumer_id, consumer_role, consumer_owner_id,
         attributed, bytes_up, bytes_down, streams_opened, streams_closed,
         src_ip, src_port, dst_ip, dst_port, protocol, streams_denied, deny_reason,
-        if(path = '', 'relayed', path) AS path
+        if(path = '', 'relayed', path) AS path,
+        rating
     FROM %s;
 
 `, g.qualified(rawMV), g.Cluster, g.qualified(rawLocal), g.qualified(queue))
@@ -421,6 +431,10 @@ func (c *ClickHouse) Query(ctx context.Context, q Query) ([]Row, error) {
 	if q.Path != "" {
 		where = append(where, "path = ?")
 		args = append(args, q.Path)
+	}
+	if q.Rating != "" {
+		where = append(where, "rating = ?")
+		args = append(args, storedRating(q.Rating))
 	}
 	if q.Scope != nil {
 		if len(q.Scope) == 0 {

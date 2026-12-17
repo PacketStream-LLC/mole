@@ -5,6 +5,7 @@ import {
   LaptopIcon,
   LogOutIcon,
   RadioTowerIcon,
+  ReceiptIcon,
   ServerIcon,
   UsersIcon,
   WaypointsIcon,
@@ -91,6 +92,9 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
   }
   if (info.data?.token_management === true && info.data?.token_admin === true) {
     access.push({ title: "Tokens", url: "/tokens", icon: KeyRoundIcon });
+  }
+  if (info.data?.admin === true) {
+    access.push({ title: "Zero-rating", url: "/zero-rating", icon: ReceiptIcon });
   }
 
   return (

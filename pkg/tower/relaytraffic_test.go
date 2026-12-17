@@ -64,7 +64,7 @@ func report(seq uint64, records ...protocol.TrafficRecord) protocol.Envelope {
 func TestTrafficReportIsAttributedFromTheLedger(t *testing.T) {
 	s, sink := newTrafficTestTower(t)
 	consumer, _ := newTestConn("consumer", protocol.RoleClient)
-	s.recordRelayedSession("sess", consumer, model.Tunnel{ID: "tun", ClientID: "exporter"}, "srv-a", "srv-b")
+	s.recordRelayedSession("sess", consumer, model.Tunnel{ID: "tun", ClientID: "exporter"}, "srv-a", "srv-b", false)
 
 	ctx := context.Background()
 	entry, entryWire := newTestConn("srv-a", protocol.RoleServer)
@@ -156,8 +156,8 @@ func TestClientTrafficReportIsKeptAsPeerToPeer(t *testing.T) {
 	}
 	consumer, _ := newTestConn("consumer", protocol.RoleClient)
 	tunnel := model.Tunnel{ID: "tun", ClientID: "exporter"}
-	s.recordRelayedSession("p2p", consumer, tunnel, "", "")
-	s.recordRelayedSession("relayed", consumer, tunnel, "srv-a", "")
+	s.recordRelayedSession("p2p", consumer, tunnel, "", "", false)
+	s.recordRelayedSession("relayed", consumer, tunnel, "srv-a", "", false)
 
 	ctx := context.Background()
 	exporter, wire := newTestConn("exporter", protocol.RoleClient)

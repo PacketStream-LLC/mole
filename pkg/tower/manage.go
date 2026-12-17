@@ -172,9 +172,15 @@ func (s *Server) handleListClients(ctx context.Context, in *listClientsInput) (*
 		return nil, huma.Error500InternalServerError("list clients", err)
 	}
 
+	exempt, err := s.zeroRatedIDs(ctx, protocol.ZeroRatingClient)
+	if err != nil {
+		return nil, huma.Error500InternalServerError("list zero ratings", err)
+	}
 	out := protocol.ListClientsResponse{}
 	for _, c := range clients {
-		out.Clients = append(out.Clients, s.clientInfo(ctx, c, global))
+		info := s.clientInfo(ctx, c, global)
+		info.ZeroRated = exempt[c.ID]
+		out.Clients = append(out.Clients, info)
 	}
 	return &listClientsOutput{Body: out}, nil
 }
@@ -204,6 +210,9 @@ func (s *Server) clientInfo(ctx context.Context, c model.Client, global bool) pr
 	// The owner is disclosed only to callers who can see across owners.
 	if global {
 		info.OwnerID = c.OwnerID
+		if connected {
+			info.UserID = conn.userID
+		}
 	}
 	return info
 }
@@ -249,7 +258,13 @@ func (s *Server) handleUpdateClient(ctx context.Context, in *updateClientInput) 
 			return nil, huma.Error500InternalServerError("reload client", err)
 		}
 	}
-	return &updateClientOutput{Body: s.clientInfo(ctx, c, s.hasGlobalReach(ctx, p))}, nil
+	exempt, err := s.zeroRatedIDs(ctx, protocol.ZeroRatingClient)
+	if err != nil {
+		return nil, huma.Error500InternalServerError("list zero ratings", err)
+	}
+	info := s.clientInfo(ctx, c, s.hasGlobalReach(ctx, p))
+	info.ZeroRated = exempt[c.ID]
+	return &updateClientOutput{Body: info}, nil
 }
 
 // --- list servers ---
@@ -288,6 +303,10 @@ func (s *Server) handleListServers(ctx context.Context, in *listServersInput) (*
 		return nil, huma.Error500InternalServerError("list servers", err)
 	}
 
+	exempt, err := s.zeroRatedIDs(ctx, protocol.ZeroRatingServer)
+	if err != nil {
+		return nil, huma.Error500InternalServerError("list zero ratings", err)
+	}
 	out := protocol.ListServersResponse{}
 	for _, srv := range servers {
 		info := protocol.ServerInfo{
@@ -298,6 +317,7 @@ func (s *Server) handleListServers(ctx context.Context, in *listServersInput) (*
 		}
 		info.Maintenance = srv.Maintenance
 		info.Ephemeral = srv.Ephemeral
+		info.ZeroRated = exempt[srv.ID]
 		if conn, ok := s.hub.server(srv.ID); ok {
 			info.Connected = true
 			info.Endpoints = conn.endpointList()
@@ -384,6 +404,9 @@ func (s *Server) handleDeleteClient(ctx context.Context, in *deleteInput) (*dele
 		if err := tx.Where("client_id = ?", in.ID).Delete(&model.Tunnel{}).Error; err != nil {
 			return err
 		}
+		if err := deleteZeroRating(tx, protocol.ZeroRatingClient, in.ID); err != nil {
+			return err
+		}
 		return tx.Where("id = ?", in.ID).Delete(&model.Client{}).Error
 	}); err != nil {
 		return nil, huma.Error500InternalServerError("delete client", err)
@@ -406,7 +429,12 @@ func (s *Server) handleDeleteServer(ctx context.Context, in *deleteInput) (*dele
 	if !p.Admin {
 		return nil, huma.Error403Forbidden("deleting a server requires an admin credential")
 	}
-	if err := s.db.WithContext(ctx).Where("id = ?", in.ID).Delete(&model.Server{}).Error; err != nil {
+	if err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := deleteZeroRating(tx, protocol.ZeroRatingServer, in.ID); err != nil {
+			return err
+		}
+		return tx.Where("id = ?", in.ID).Delete(&model.Server{}).Error
+	}); err != nil {
 		return nil, huma.Error500InternalServerError("delete server", err)
 	}
 	s.unregisterDeleted(ctx, ownership.KindServer, in.ID)

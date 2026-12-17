@@ -58,6 +58,7 @@ type streamMeter struct {
 	tunnelID  string
 	leg       protocol.TrafficLeg
 	origin    streamOrigin
+	zeroRated bool
 	// denyReason is set on a refused stream, which is reported once as a denial.
 	denyReason string
 
@@ -84,8 +85,8 @@ func newTrafficMeter() *trafficMeter {
 	return &trafficMeter{streams: make(map[*streamMeter]struct{})}
 }
 
-func (t *trafficMeter) open(hello protocol.StreamHello, leg protocol.TrafficLeg, origin streamOrigin) *streamMeter {
-	m := &streamMeter{sessionID: hello.SessionID, tunnelID: hello.TunnelID, leg: leg, origin: origin}
+func (t *trafficMeter) open(hello protocol.StreamHello, leg protocol.TrafficLeg, origin streamOrigin, zeroRated bool) *streamMeter {
+	m := &streamMeter{sessionID: hello.SessionID, tunnelID: hello.TunnelID, leg: leg, origin: origin, zeroRated: zeroRated}
 	t.mu.Lock()
 	t.streams[m] = struct{}{}
 	t.mu.Unlock()
@@ -130,7 +131,7 @@ func (t *trafficMeter) collect() []protocol.TrafficRecord {
 		if !ok {
 			rec = &protocol.TrafficRecord{
 				SessionID: m.sessionID, TunnelID: m.tunnelID, Leg: m.leg,
-				Protocol: m.origin.protocol, DenyReason: m.denyReason,
+				Protocol: m.origin.protocol, DenyReason: m.denyReason, ZeroRated: m.zeroRated,
 			}
 			if src := m.origin.src; src.IsValid() {
 				rec.SrcIP, rec.SrcPort = src.Addr().Unmap().String(), src.Port()

@@ -17,11 +17,13 @@ import (
 // bandwidth and peer-to-peer ones do not, so only relayed sessions are asked about and
 // charged. A vendor implements it to draw on its own credit system.
 //
-// An owner whose budget is used up has no relayed path at all: new relayed sessions
-// are refused, the ones open are cut, and its tunnels work only peer to peer.
+// An owner whose budget is used up has no relayed path it would be billed for: new
+// relayed sessions are refused, the ones open are cut, and its tunnels work only peer to
+// peer. A zero-rated session (see zerorating.go) is neither asked about nor charged, and
+// is left open.
 type RelayBudget interface {
-	// Allow reports whether an owner may use the relayed path; an error means it may
-	// not, and its message reaches the consumer. It is asked before every relayed
+	// Allow reports whether an owner may use the billed relayed path; an error means it may
+	// not, and its message reaches the consumer. It is asked before every billed relayed
 	// session is brokered, and again for each owner charged: an owner refused there has
 	// its open relayed sessions cut. So it is called often and must answer from memory.
 	Allow(ctx context.Context, ownerID string) error
@@ -29,7 +31,7 @@ type RelayBudget interface {
 	// reports is stored. Each byte is given once, on the leg the consumer reached (the
 	// one `traffic` counts by default). It runs on the goroutine that writes traffic, so
 	// a slow Charge delays traffic writes; one that can fail must keep and retry the
-	// usage itself.
+	// usage itself. Zero-rated bytes are not in it.
 	Charge(ctx context.Context, usage map[string]uint64)
 }
 
@@ -54,11 +56,12 @@ func (s *Server) allowRelay(ctx context.Context, exporterID string) error {
 }
 
 // relayUsage sums the billed bytes of a stored batch by owner: relayed, on the
-// consumer's leg or a server's whole one, so a meshed session is not counted twice.
+// consumer's leg or a server's whole one, so a meshed session is not counted twice, and
+// not zero-rated.
 func relayUsage(events []traffic.Event) map[string]uint64 {
 	usage := map[string]uint64{}
 	for _, e := range events {
-		if e.Path != traffic.PathRelayed || e.Leg == protocol.TrafficLegExporter || e.OwnerID == "" {
+		if e.Path != traffic.PathRelayed || e.Rating == traffic.RatingZero || e.Leg == protocol.TrafficLegExporter || e.OwnerID == "" {
 			continue
 		}
 		usage[e.OwnerID] += e.BytesUp + e.BytesDown
@@ -92,11 +95,12 @@ func (s *Server) chargeRelay(ctx context.Context, events []traffic.Event) {
 	s.CutRelay(ctx, spent...)
 }
 
-// CutRelay closes every relayed session open to the owners' tunnels, on every server,
+// CutRelay closes every billed relayed session open to the owners' tunnels, on every server,
 // and makes their consumers ask the tower again: a "direct" tunnel then goes peer to
 // peer, and whether it may be relayed is up to the budgets. A vendor calls it when a
 // balance runs out between charges; the tower calls it itself for an owner a budget
-// refuses once charged. A server from before relay_cut ignores it.
+// refuses once charged. A server from before relay_cut ignores it,
+// and one from before zero-rating closes zero-rated sessions too.
 func (s *Server) CutRelay(ctx context.Context, ownerIDs ...string) {
 	if len(ownerIDs) == 0 {
 		return
@@ -217,6 +221,7 @@ func (q *quotaBudget) used(ctx context.Context, ownerID string) (uint64, error) 
 		To:      now.Add(time.Minute),
 		OwnerID: ownerID,
 		Path:    traffic.PathRelayed,
+		Rating:  traffic.RatingStandard,
 		Legs:    []protocol.TrafficLeg{protocol.TrafficLegConsumer, protocol.TrafficLegBoth},
 	})
 	var used uint64

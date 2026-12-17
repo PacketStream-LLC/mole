@@ -236,7 +236,7 @@ export interface paths {
         };
         /**
          * Query traffic the caller can see
-         * @description Sums the bytes that crossed tunnels, over a time range, optionally bucketed by step and grouped by tunnel, consumer, server, owner, session, leg or type. A caller sees traffic of tunnels its owner exports and of sessions its owner consumed; an admin sees all. Relayed traffic is counted by the servers that carried it. Peer-to-peer traffic crosses no server: it is what the exporting client reported, unverified, and a client may be set not to report it. Ask for type=relayed for anything that is billed.
+         * @description Sums the bytes that crossed tunnels, over a time range, optionally bucketed by step and grouped by tunnel, consumer, server, owner, session, leg, type or rating. A caller sees traffic of tunnels its owner exports and of sessions its owner consumed; an admin sees all. Relayed traffic is counted by the servers that carried it. Peer-to-peer traffic crosses no server: it is what the exporting client reported, unverified, and a client may be set not to report it. Ask for type=relayed and rating=standard for anything that is billed.
          */
         get: operations["query-traffic"];
         put?: never;
@@ -387,6 +387,28 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/zero-ratings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List who is exempt from relay billing (admin) */
+        get: operations["list-zero-ratings"];
+        /**
+         * Exempt a client, server or user from relay billing (admin)
+         * @description Relayed sessions brokered from now on that involve it are neither counted against the tunnel owner's relay quota nor refused when that quota is used up. A client covers what it consumes and exports; a server what it carries and consumes; a user every agent signed in with that account, consuming or exporting. Sessions already open keep their rating. Setting it again replaces the note.
+         */
+        put: operations["set-zero-rating"];
+        post?: never;
+        /** Bill relayed traffic of a client, server or user again (admin) */
+        delete: operations["delete-zero-rating"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -440,6 +462,8 @@ export interface components {
             /** Format: int64 */
             tunnel_count: number;
             updated_at: string;
+            user_id?: string;
+            zero_rated?: boolean;
         };
         CreateTokenRequest: {
             /**
@@ -606,6 +630,15 @@ export interface components {
             readonly $schema?: string;
             users: components["schemas"]["UserInfo"][] | null;
         };
+        ListZeroRatingsResponse: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example https://example.com/schemas/ListZeroRatingsResponse.json
+             */
+            readonly $schema?: string;
+            zero_ratings: components["schemas"]["ZeroRatingInfo"][] | null;
+        };
         PrincipalProfile: {
             display_name?: string;
             email?: string;
@@ -671,6 +704,7 @@ export interface components {
             peer_url?: string;
             public: boolean;
             updated_at: string;
+            zero_rated?: boolean;
         };
         ServerMaintenanceResponse: {
             /**
@@ -710,6 +744,20 @@ export interface components {
              */
             readonly $schema?: string;
             password: string;
+        };
+        SetZeroRatingRequest: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example https://example.com/schemas/SetZeroRatingRequest.json
+             */
+            readonly $schema?: string;
+            /** @description The client or server id, or the user id the auth provider gives the account */
+            id: string;
+            /** @enum {string} */
+            kind: "client" | "server" | "user";
+            /** @description Why, for whoever reads the list later */
+            note?: string;
         };
         SignInRequest: {
             /**
@@ -797,6 +845,8 @@ export interface components {
             owner_id?: string;
             /** @description tcp, or udp for WebRTC */
             protocol?: string;
+            /** @description zero: relayed traffic an admin exempted from billing. standard: all the rest */
+            rating?: string;
             server_id?: string;
             session_id?: string;
             /** @description Where the consumer connected from */
@@ -898,6 +948,20 @@ export interface components {
             id: string;
             updated_at: string;
             username: string;
+        };
+        ZeroRatingInfo: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example https://example.com/schemas/ZeroRatingInfo.json
+             */
+            readonly $schema?: string;
+            created_at: string;
+            created_by?: string;
+            id: string;
+            kind: string;
+            name?: string;
+            note?: string;
         };
     };
     responses: never;
@@ -1457,10 +1521,12 @@ export interface operations {
                 to?: string;
                 /** @description Bucket width, e.g. 1m, 1h, 24h; whole minutes. Empty totals the range */
                 step?: string;
-                /** @description Comma-separated: tunnel, consumer, server, owner, session, leg, type, src_ip, dst_ip, protocol, deny_reason */
+                /** @description Comma-separated: tunnel, consumer, server, owner, session, leg, type, rating, src_ip, dst_ip, protocol, deny_reason */
                 group_by?: string;
-                /** @description Which traffic to count. "relayed" is what servers carried and the only billed traffic; "p2p" is what exporting clients say they served peer to peer; "combined" is both */
+                /** @description Which traffic to count. "relayed" is what servers carried and the only traffic that can be billed; "p2p" is what exporting clients say they served peer to peer; "combined" is both */
                 type?: "relayed" | "p2p" | "combined";
+                /** @description Only traffic of this rating. "zero" is relayed traffic an admin exempted from billing; "standard" is all the rest. Empty counts both */
+                rating?: "standard" | "zero";
                 tunnel_id?: string;
                 /** @description The consuming client or server */
                 consumer_id?: string;
@@ -1874,6 +1940,99 @@ export interface operations {
                 "application/json": components["schemas"]["SetUserPasswordRequest"];
             };
         };
+        responses: {
+            /** @description No Content */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "list-zero-ratings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ListZeroRatingsResponse"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "set-zero-rating": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SetZeroRatingRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ZeroRatingInfo"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "delete-zero-rating": {
+        parameters: {
+            query: {
+                kind: "client" | "server" | "user";
+                /** @description The client, server or user id */
+                id: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
         responses: {
             /** @description No Content */
             204: {

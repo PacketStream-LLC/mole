@@ -42,6 +42,9 @@ type relayedSession struct {
 	// session; peerServerID, when set, is the server the session was forwarded on to.
 	entryServerID string
 	peerServerID  string
+	// zeroRated means the owner is not billed for the session; see zeroRated in
+	// zerorating.go. It holds for the session's whole life.
+	zeroRated bool
 
 	// Owners are looked up on the first report, not at brokering: most sessions are
 	// short and only those that carry bytes are worth the queries.
@@ -220,7 +223,7 @@ func (t *trafficState) tookReport(serverID string, seq uint64) {
 	t.seqMu.Unlock()
 }
 
-func (s *Server) recordRelayedSession(sessionID string, consumer *rpcConn, tunnel model.Tunnel, entryID, peerID string) {
+func (s *Server) recordRelayedSession(sessionID string, consumer *rpcConn, tunnel model.Tunnel, entryID, peerID string, zeroRated bool) {
 	if s.traffic == nil || s.traffic.pipe == nil {
 		return
 	}
@@ -231,6 +234,7 @@ func (s *Server) recordRelayedSession(sessionID string, consumer *rpcConn, tunne
 		consumerRole:     consumer.role,
 		entryServerID:    entryID,
 		peerServerID:     peerID,
+		zeroRated:        zeroRated,
 	})
 }
 
@@ -393,6 +397,9 @@ func (s *Server) attributeTraffic(ctx context.Context, serverID string, report p
 			WindowStart:   start,
 			WindowEnd:     end,
 		}
+		// The server repeats what its offer said, which still holds once the tower has
+		// forgotten the session.
+		zeroRated := rec.ZeroRated
 		// A refused stream is reported by whichever server the consumer reached, before any
 		// segment existed, so it is checked against the session alone. It carries no bytes.
 		denial := rec.StreamsDenied > 0 && rec.BytesUp == 0 && rec.BytesDown == 0 && rec.StreamsOpened == 0
@@ -419,6 +426,8 @@ func (s *Server) attributeTraffic(ctx context.Context, serverID string, report p
 			ev.ConsumerRole = string(rs.consumerRole)
 			ev.ConsumerOwnerID = rs.consumerOwnerID
 			ev.Attributed = true
+			// A server from before zero-rating repeats nothing.
+			zeroRated = zeroRated || rs.zeroRated
 		} else {
 			owners, ok := tunnelOwners[rec.TunnelID]
 			if !ok {
@@ -430,6 +439,9 @@ func (s *Server) attributeTraffic(ctx context.Context, serverID string, report p
 				tunnelOwners[rec.TunnelID] = owners
 			}
 			ev.ExporterClientID, ev.OwnerID = owners[0], owners[1]
+		}
+		if zeroRated {
+			ev.Rating = traffic.RatingZero
 		}
 		events = append(events, ev)
 	}
@@ -468,11 +480,11 @@ func (s *Server) registerTrafficRoutes(api huma.API) {
 		Path:        "/v1/traffic",
 		Summary:     "Query traffic the caller can see",
 		Description: "Sums the bytes that crossed tunnels, over a time range, optionally bucketed by step " +
-			"and grouped by tunnel, consumer, server, owner, session, leg or type. A caller sees traffic " +
+			"and grouped by tunnel, consumer, server, owner, session, leg, type or rating. A caller sees traffic " +
 			"of tunnels its owner exports and of sessions its owner consumed; an admin sees all. " +
 			"Relayed traffic is counted by the servers that carried it. Peer-to-peer traffic crosses " +
 			"no server: it is what the exporting client reported, unverified, and a client may be " +
-			"set not to report it. Ask for type=relayed for anything that is billed.",
+			"set not to report it. Ask for type=relayed and rating=standard for anything that is billed.",
 		Tags: []string{"management"},
 	}, s.handleQueryTraffic)
 }
@@ -481,8 +493,9 @@ type queryTrafficInput struct {
 	From       string `query:"from" doc:"Start of the range, RFC 3339 (default: 24h before to)"`
 	To         string `query:"to" doc:"End of the range, RFC 3339, exclusive (default: now)"`
 	Step       string `query:"step" doc:"Bucket width, e.g. 1m, 1h, 24h; whole minutes. Empty totals the range"`
-	GroupBy    string `query:"group_by" doc:"Comma-separated: tunnel, consumer, server, owner, session, leg, type, src_ip, dst_ip, protocol, deny_reason"`
-	Type       string `query:"type" enum:"relayed,p2p,combined" default:"combined" doc:"Which traffic to count. \"relayed\" is what servers carried and the only billed traffic; \"p2p\" is what exporting clients say they served peer to peer; \"combined\" is both"`
+	GroupBy    string `query:"group_by" doc:"Comma-separated: tunnel, consumer, server, owner, session, leg, type, rating, src_ip, dst_ip, protocol, deny_reason"`
+	Type       string `query:"type" enum:"relayed,p2p,combined" default:"combined" doc:"Which traffic to count. \"relayed\" is what servers carried and the only traffic that can be billed; \"p2p\" is what exporting clients say they served peer to peer; \"combined\" is both"`
+	Rating     string `query:"rating" enum:"standard,zero" doc:"Only traffic of this rating. \"zero\" is relayed traffic an admin exempted from billing; \"standard\" is all the rest. Empty counts both"`
 	TunnelID   string `query:"tunnel_id"`
 	ConsumerID string `query:"consumer_id" doc:"The consuming client or server"`
 	ServerID   string `query:"server_id"`
@@ -546,6 +559,7 @@ func (s *Server) handleQueryTraffic(ctx context.Context, in *queryTrafficInput) 
 			SessionID:     r.SessionID,
 			Leg:           r.Leg,
 			Type:          r.Type,
+			Rating:        r.Rating,
 			SrcIP:         r.SrcIP,
 			DstIP:         r.DstIP,
 			Protocol:      r.Protocol,
@@ -573,6 +587,7 @@ func buildTrafficQuery(in *queryTrafficInput, now time.Time) (traffic.Query, err
 		OwnerID:    in.OwnerID,
 		SrcIP:      in.SrcIP,
 		DstIP:      in.DstIP,
+		Rating:     in.Rating,
 	}
 	if in.To != "" {
 		to, err := time.Parse(time.RFC3339, in.To)
@@ -624,6 +639,11 @@ func buildTrafficQuery(in *queryTrafficInput, now time.Time) (traffic.Query, err
 		q.Path = in.Type
 	default:
 		return q, fmt.Errorf("type must be relayed, p2p or combined")
+	}
+	switch in.Rating {
+	case "", traffic.RatingStandard, traffic.RatingZero:
+	default:
+		return q, fmt.Errorf("rating must be standard or zero")
 	}
 	return q, nil
 }

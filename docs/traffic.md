@@ -22,6 +22,7 @@ carried; it has no server, addresses or denials.
 | `protocol` | what the session was carried over: `tcp`, or `udp` for WebRTC. Not the tunnel's own protocol |
 | `bytes_up`, `bytes_down`, `streams_opened`, `streams_closed` | what was carried |
 | `streams_denied`, `deny_reason` | streams the server refused, and why |
+| `rating` | `zero` for relayed traffic an admin exempted from billing (see "Zero-rating"), else `standard` |
 
 The addresses are what the server the consumer dialed saw on the connection, never
 the consumer's own claim. The one exception is a front proxy signed in with an admin
@@ -111,8 +112,8 @@ It reads `traffic.kafka` and `traffic.clickhouse` (see "Configure the tower" bel
 the first of `traffic.clickhouse.hosts` as `traffic.clickhouse.user`, and prints each
 statement as it goes. Run it with the `mole` user's credentials. Every statement is
 `IF NOT EXISTS`, so it is safe to rerun. It does not alter tables that already exist: a
-schema made before p2p traffic was counted has to be migrated by hand, before the tower
-is upgraded, with the statements in [ai/traffic.md](ai/traffic.md).
+schema made before p2p traffic was counted, or before zero-rating, has to be migrated by
+hand, before the tower is upgraded, with the statements in [ai/traffic.md](ai/traffic.md).
 
 | Flag | Meaning |
 |---|---|
@@ -246,7 +247,7 @@ peer does, and a `relayed` one not at all.
 | `traffic.relay_quota_gib` | `MOLE_TOWER_TRAFFIC_RELAY_QUOTA_GIB` | `0` (no quota) |
 
 - It counts what `mole traffic --type relayed` shows for the owner: the leg the
-  consumer reached, up and down.
+  consumer reached, up and down. Zero-rated traffic is not counted.
 - It is read back from the traffic backend, so it needs one the tower can query: the
   tower's own database, or Kafka with ClickHouse hosts. The tower refuses to start
   otherwise. With the tower's own database, keep `traffic.retention` at `744h` (31
@@ -258,6 +259,45 @@ peer does, and a `relayed` one not at all.
   only new ones are refused.
 - When the backend cannot be read, relayed sessions are allowed and the tower logs a
   warning.
+- Towers up to v0.3.1 ignore the environment variable without a word: set it in the
+  config file there. Upgrading one that has it set turns the quota on.
+
+## Zero-rating
+
+Relayed traffic counts against the owner of the tunnel, whoever consumes it. When a
+service of your own connects to your users' tunnels, they would pay for its traffic. An
+admin can exempt it:
+
+| Kind | Covers the relayed sessions |
+|---|---|
+| `client` | this client consumes or exports |
+| `server` | this server carries (either end of a meshed session) or consumes |
+| `user` | any agent signed in with this account consumes or exports |
+
+```bash
+mole-server zero-rating add user <user-id> --note "our front proxies"
+mole-server zero-rating list
+mole-server zero-rating remove user <user-id>
+```
+
+These take `--tower` and `--token`, or the server role's config, and need an admin
+credential. The web console has the same under "Zero-rating", and a button on each client
+and server. The API is `GET`, `PUT` and `DELETE /v1/zero-ratings`.
+
+- A zero-rated session does not use up the owner's relay quota, is not refused when the
+  quota is used up, and is left open when the owner's other sessions are cut.
+- It is still recorded, as `rating` `zero`: `mole traffic --type relayed --by rating`.
+- A change applies to new sessions. One already open keeps its rating until it closes,
+  and a consumer can open more streams on a path it already has for a minute or so.
+- A `client` or `server` rule goes away with the client or server. For agents that
+  register afresh on every start, exempt the `user` they sign in as, and give them an
+  account nothing else uses.
+- **Do not exempt a server that takes clients from outside** (`allow_ingress`, the
+  default). Clients choose the server they attach to, so any of them could avoid billing
+  by choosing that one.
+- Upgrade every tower before adding a rule: an older one refuses and bills as before.
+  Upgrade the servers too: an older one cuts zero-rated sessions along with the others,
+  and their consumers have to connect again.
 
 ## When the backend falls behind
 
@@ -276,8 +316,9 @@ peer does, and a `relayed` one not at all.
 |---|---|
 | `from`, `to` | RFC 3339; default the last 24h |
 | `step` | bucket width in whole minutes (`1m`, `1h`, `24h`); empty totals the range |
-| `group_by` | comma-separated: `tunnel`, `consumer`, `server`, `owner`, `session`, `leg`, `type`, `src_ip`, `dst_ip`, `protocol`, `deny_reason` |
+| `group_by` | comma-separated: `tunnel`, `consumer`, `server`, `owner`, `session`, `leg`, `type`, `rating`, `src_ip`, `dst_ip`, `protocol`, `deny_reason` |
 | `type` | `combined` (default), `relayed` or `p2p`. Ask for `relayed` for anything you bill |
+| `rating` | `standard` or `zero`; empty counts both. Ask for `standard` for anything you bill |
 | `tunnel_id`, `consumer_id`, `server_id`, `session_id`, `owner_id`, `src_ip`, `dst_ip` | filters |
 | `leg` | `consumer` (default), `exporter` or `all` |
 
@@ -295,7 +336,7 @@ mole traffic --tunnel web --since 168h --step 24h
 mole traffic --by session --since 1h
 mole traffic --by server --leg all
 mole traffic --by type,tunnel
-mole traffic --type relayed --since 720h
+mole traffic --type relayed --by rating --since 720h
 mole traffic --by src_ip,tunnel --since 1h
 mole traffic --by deny_reason,src_ip
 ```

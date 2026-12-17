@@ -27,6 +27,15 @@ test("keeps relayed apart from what clients report", () => {
   assert.deepEqual(s.buckets.slice(-2).map((b) => [b.relayed, b.p2p]), [[140, 600], [5, 0]]);
 });
 
+test("keeps zero-rated traffic out of the billed figure", () => {
+  const zero = { ...answer.rows[1]!, rating: "zero", bytes_up: 1000, bytes_down: 0 };
+  const s = foldTraffic({ ...answer, rows: [...answer.rows, zero] });
+  assert.deepEqual(s.relayed, { up: 75, down: 70, streams: 1 });
+  assert.deepEqual(s.zero, { up: 1000, down: 0, streams: 1 });
+  assert.deepEqual(trafficTotals(s, "relayed"), { up: 1075, down: 70, streams: 2 });
+  assert.equal(trafficTotals(s, "combined").up, 1375);
+});
+
 test("filters to the tunnels asked for", () => {
   const s = foldTraffic(answer, new Set(["a"]));
   assert.deepEqual(s.relayed, { up: 0, down: 0, streams: 0 });

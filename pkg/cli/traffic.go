@@ -36,14 +36,15 @@ func newTrafficCmd() *cobra.Command {
 			"Relayed traffic is counted by the servers that carried it. A peer-to-peer " +
 			"session crosses no server, so its traffic is what the exporting client told the " +
 			"tower, unless that client runs with --disable-traffic-report. --type picks one " +
-			"or the other; the default shows both together.\n\n" +
+			"or the other; the default shows both together. --by rating tells relayed traffic " +
+			"that counts towards a quota or bill (standard) from what an admin exempted (zero).\n\n" +
 			"UP is consumer to exporter, DOWN exporter to consumer.",
 		Args: cobra.NoArgs,
 		Example: "  mole traffic --by tunnel\n" +
 			"  mole traffic --tunnel web --since 168h --step 24h\n" +
 			"  mole traffic --by session --since 1h\n" +
 			"  mole traffic --by type,tunnel\n" +
-			"  mole traffic --type relayed --since 720h\n" +
+			"  mole traffic --type relayed --by rating --since 720h\n" +
 			"  mole traffic --by src_ip,tunnel --since 1h\n" +
 			"  mole traffic --by deny_reason,src_ip",
 	}
@@ -51,7 +52,7 @@ func newTrafficCmd() *cobra.Command {
 	cmd.Flags().DurationVar(&since, "since", 24*time.Hour, "how far back to look")
 	cmd.Flags().StringVar(&until, "until", "", "end of the range, RFC 3339 (default now)")
 	cmd.Flags().StringVar(&step, "step", "", "bucket the range in steps of this width, e.g. 1h; whole minutes")
-	cmd.Flags().StringSliceVar(&by, "by", nil, "group by: tunnel, consumer, server, owner, session, leg, type, src_ip, dst_ip, protocol, deny_reason (repeatable)")
+	cmd.Flags().StringSliceVar(&by, "by", nil, "group by: tunnel, consumer, server, owner, session, leg, type, rating, src_ip, dst_ip, protocol, deny_reason (repeatable)")
 	cmd.Flags().StringVar(&tunnel, "tunnel", "", "only this tunnel, by name or id")
 	cmd.Flags().StringVar(&consumer, "consumer", "", "only sessions consumed by this client or server id")
 	cmd.Flags().StringVar(&server, "server", "", "only traffic relayed by this server id")
@@ -181,6 +182,8 @@ func trafficDim(r protocol.TrafficRow, dim string) string {
 		return r.Leg
 	case "type":
 		return r.Type
+	case "rating":
+		return r.Rating
 	case "src_ip":
 		return r.SrcIP
 	case "dst_ip":

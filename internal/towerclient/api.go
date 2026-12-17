@@ -116,6 +116,26 @@ func (r *REST) SetServerMaintenance(ctx context.Context, id string, maintenance 
 	return resp, err
 }
 
+// ListZeroRatings returns who is exempt from relay billing. Requires an admin credential,
+// like the two calls below.
+func (r *REST) ListZeroRatings(ctx context.Context) (protocol.ListZeroRatingsResponse, error) {
+	var resp protocol.ListZeroRatingsResponse
+	err := r.do(ctx, http.MethodGet, "/v1/zero-ratings", nil, &resp)
+	return resp, err
+}
+
+// SetZeroRating exempts a client, server or user from relay billing.
+func (r *REST) SetZeroRating(ctx context.Context, req protocol.SetZeroRatingRequest) (protocol.ZeroRatingInfo, error) {
+	var resp protocol.ZeroRatingInfo
+	err := r.do(ctx, http.MethodPut, "/v1/zero-ratings", req, &resp)
+	return resp, err
+}
+
+// DeleteZeroRating ends an exemption.
+func (r *REST) DeleteZeroRating(ctx context.Context, kind, id string) error {
+	return r.do(ctx, http.MethodDelete, "/v1/zero-ratings?"+url.Values{"kind": {kind}, "id": {id}}.Encode(), nil, nil)
+}
+
 // AuthMethods asks the tower how a caller is expected to authenticate. It is a
 // public endpoint, so it works before any credential exists.
 func (r *REST) AuthMethods(ctx context.Context) (protocol.AuthMethodsResponse, error) {

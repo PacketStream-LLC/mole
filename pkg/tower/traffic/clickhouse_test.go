@@ -42,10 +42,15 @@ func TestClickHouseProvisionDDL(t *testing.T) {
 	if got := strings.Count(ddl, "path LowCardinality(String) DEFAULT 'relayed'"); got != 4 {
 		t.Errorf("%d tables have the path column, want 4", got)
 	}
+	if got := strings.Count(ddl, "rating LowCardinality(String)"); got != 4 {
+		t.Errorf("%d tables have the rating column, want 4", got)
+	}
 	for _, want := range []string{
-		"window_end_ms Int64,\n    path String\n",
+		"window_end_ms Int64,\n    path String,\n    rating String\n",
 		"if(path = '', 'relayed', path) AS path",
-		"GROUP BY bucket, owner_id, tunnel_id, consumer_id, consumer_owner_id, server_id, leg, path;",
+		"GROUP BY bucket, owner_id, tunnel_id, consumer_id, consumer_owner_id, server_id, leg, path, rating;",
+		"ORDER BY (owner_id, tunnel_id, consumer_id, consumer_owner_id, server_id, leg, bucket, rating)",
+		"AS path,\n        rating\n    FROM mole.relay_traffic_queue_local;",
 	} {
 		if !strings.Contains(ddl, want) {
 			t.Errorf("provisioning DDL lacks %q", want)

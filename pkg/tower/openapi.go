@@ -33,4 +33,5 @@ func registerAllRoutes(s *Server, api huma.API) {
 	s.registerTokenRoutes(api)
 	s.registerTunnelRoutes(api)
 	s.registerTrafficRoutes(api)
+	s.registerZeroRatingRoutes(api)
 }

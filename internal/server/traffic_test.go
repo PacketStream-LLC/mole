@@ -20,7 +20,7 @@ func sumRecords(records []protocol.TrafficRecord) (up, down uint64) {
 // a byte: the deltas of every collection add up to exactly what was written.
 func TestTrafficMeterDeltasAddUpUnderConcurrentWrites(t *testing.T) {
 	meter := newTrafficMeter()
-	m := meter.open(protocol.StreamHello{SessionID: "s1", TunnelID: "t1"}, protocol.TrafficLegBoth, streamOrigin{})
+	m := meter.open(protocol.StreamHello{SessionID: "s1", TunnelID: "t1"}, protocol.TrafficLegBoth, streamOrigin{}, false)
 
 	const writers, writes, chunk = 4, 5000, 7
 	var wg sync.WaitGroup
@@ -69,7 +69,7 @@ func TestTrafficMeterDeltasAddUpUnderConcurrentWrites(t *testing.T) {
 // its final bytes, and then forgotten.
 func TestTrafficMeterReportsShortStreamOnceAndForgetsIt(t *testing.T) {
 	meter := newTrafficMeter()
-	m := meter.open(protocol.StreamHello{SessionID: "s1", TunnelID: "t1"}, protocol.TrafficLegConsumer, streamOrigin{})
+	m := meter.open(protocol.StreamHello{SessionID: "s1", TunnelID: "t1"}, protocol.TrafficLegConsumer, streamOrigin{}, false)
 	m.up.Add(100)
 	m.down.Add(40)
 	m.close()
@@ -98,8 +98,8 @@ func TestTrafficMeterReportsShortStreamOnceAndForgetsIt(t *testing.T) {
 func TestTrafficMeterMergesStreamsAndSkipsIdle(t *testing.T) {
 	meter := newTrafficMeter()
 	hello := protocol.StreamHello{SessionID: "s1", TunnelID: "t1"}
-	a := meter.open(hello, protocol.TrafficLegBoth, streamOrigin{})
-	b := meter.open(hello, protocol.TrafficLegBoth, streamOrigin{})
+	a := meter.open(hello, protocol.TrafficLegBoth, streamOrigin{}, false)
+	b := meter.open(hello, protocol.TrafficLegBoth, streamOrigin{}, false)
 	a.up.Add(10)
 	b.up.Add(5)
 
@@ -121,7 +121,7 @@ func TestMeterRecordsOriginAndDenials(t *testing.T) {
 		dst:      netip.MustParseAddrPort("[::ffff:198.51.100.1]:7100"),
 		protocol: "tcp",
 	}
-	m := meter.open(protocol.StreamHello{SessionID: "s1", TunnelID: "t1"}, protocol.TrafficLegBoth, origin)
+	m := meter.open(protocol.StreamHello{SessionID: "s1", TunnelID: "t1"}, protocol.TrafficLegBoth, origin, false)
 	m.up.Add(10)
 	m.close()
 	meter.deny(protocol.StreamHello{SessionID: "s1", TunnelID: "t1"}, origin, "invalid ticket")

@@ -10,6 +10,7 @@ const keys = {
   tunnels: (q: string) => ["tunnels", q] as const,
   users: ["users"] as const,
   tokens: ["tokens"] as const,
+  zeroRatings: ["zero-ratings"] as const,
   authMethods: ["auth-methods"] as const,
   traffic: (tunnelId: string, byTunnel: boolean) => ["traffic", tunnelId, byTunnel] as const,
 };
@@ -61,8 +62,8 @@ export function useTunnels(query = "") {
 }
 
 /**
- * useTraffic reads the last 24 hours by the hour, split by type, so one answer serves the
- * relayed, peer-to-peer and combined views and the billed path is never summed with the
+ * useTraffic reads the last 24 hours by the hour, split by type and rating, so one answer
+ * serves the relayed, peer-to-peer and combined views and the billed traffic is never summed with the
  * other by the tower. byTunnel keeps the tunnel on each row, for a caller that filters.
  */
 export function useTraffic({ tunnelId = "", byTunnel = false } = {}) {
@@ -74,7 +75,7 @@ export function useTraffic({ tunnelId = "", byTunnel = false } = {}) {
           params: {
             query: {
               step: "1h",
-              group_by: byTunnel ? "type,tunnel" : "type",
+              group_by: byTunnel ? "type,rating,tunnel" : "type,rating",
               type: "combined",
               ...(tunnelId && { tunnel_id: tunnelId }),
             },
@@ -134,6 +135,45 @@ export function useSetServerMaintenance() {
         }),
       ),
     onSuccess: async () => {
+      await qc.invalidateQueries({ queryKey: ["servers"] });
+    },
+  });
+}
+
+export type ZeroRatingKind = "client" | "server" | "user";
+
+export function useZeroRatings(enabled: boolean) {
+  return useQuery({
+    queryKey: keys.zeroRatings,
+    queryFn: async () => unwrap(await api.GET("/v1/zero-ratings", {})),
+    enabled,
+  });
+}
+
+/** useSetZeroRating exempts someone from relay billing (on), or ends that. */
+export function useSetZeroRating() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async ({
+      on,
+      ...rule
+    }: {
+      on: boolean;
+      kind: ZeroRatingKind;
+      id: string;
+      note?: string;
+    }) => {
+      if (on) {
+        unwrap(await api.PUT("/v1/zero-ratings", { body: rule }));
+        return;
+      }
+      const { kind, id } = rule;
+      unwrapEmpty(await api.DELETE("/v1/zero-ratings", { params: { query: { kind, id } } }));
+    },
+    // A rule shows on the client or server it names too.
+    onSuccess: async () => {
+      await qc.invalidateQueries({ queryKey: keys.zeroRatings });
+      await qc.invalidateQueries({ queryKey: ["clients"] });
       await qc.invalidateQueries({ queryKey: ["servers"] });
     },
   });

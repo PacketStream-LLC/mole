@@ -8,4 +8,5 @@ export type TunnelInfo = components["schemas"]["TunnelInfo"];
 export type TunnelDetail = components["schemas"]["TunnelDetail"];
 export type TokenInfo = components["schemas"]["TokenInfo"];
 export type TowerInfo = components["schemas"]["TowerInfoResponse"];
+export type ZeroRatingInfo = components["schemas"]["ZeroRatingInfo"];
 export type UserInfo = components["schemas"]["UserInfo"];

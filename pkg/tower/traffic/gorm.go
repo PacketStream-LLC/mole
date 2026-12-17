@@ -95,6 +95,10 @@ func (g *GORM) Write(ctx context.Context, events []Event) error {
 		if e.DenyReason != "" {
 			row.DenyReason = e.DenyReason
 		}
+		// A denial may not know its session's rating, and must not hide it.
+		if e.Rating != "" {
+			row.Rating = e.Rating
+		}
 	}
 	batch := make([]model.TrafficMinute, 0, len(order))
 	for _, key := range order {
@@ -110,6 +114,7 @@ func (g *GORM) Write(ctx context.Context, events []Event) error {
 			"streams_closed": g.accumulate("streams_closed"),
 			"streams_denied": g.accumulate("streams_denied"),
 			"deny_reason":    g.latestNonEmpty("deny_reason"),
+			"rating":         g.latestNonEmpty("rating"),
 		}),
 	}).CreateInBatches(batch, 500).Error
 }
@@ -232,6 +237,9 @@ func applyFilters(tx *gorm.DB, q Query) *gorm.DB {
 	}
 	if q.Path != "" {
 		tx = tx.Where("path = ?", q.Path)
+	}
+	if q.Rating != "" {
+		tx = tx.Where("rating = ?", storedRating(q.Rating))
 	}
 	if q.Scope != nil {
 		if len(q.Scope) == 0 {

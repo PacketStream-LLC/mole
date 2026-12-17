@@ -207,6 +207,10 @@ func setField(fv reflect.Value, raw string) {
 		if n, err := strconv.ParseInt(raw, 10, 64); err == nil {
 			fv.SetInt(n)
 		}
+	case reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64:
+		if n, err := strconv.ParseUint(raw, 10, 64); err == nil {
+			fv.SetUint(n)
+		}
 	case reflect.Slice:
 		// Only []string, comma or space separated.
 		if fv.Type().Elem().Kind() != reflect.String {

@@ -29,12 +29,16 @@ which hop to look at.
   instead of showing an empty table. A client missing from the list may be deleted, expired
   or someone else's, and the page says so.
 - **Traffic** (`web/src/components/Traffic.tsx`) is one card on the overview, a client and
-  a tunnel: the last 24 hours by the hour. It asks once, grouped by `type`, and switches
+  a tunnel: the last 24 hours by the hour. It asks once, grouped by `type` and `rating`, and switches
   between combined, relayed and peer-to-peer in the browser, so the relayed (billed)
-  figure is never a sum that includes what clients report. Relayed bars are solid and
-  peer-to-peer hatched. The sentence under the chart says which figures are billed and
+  figure is never a sum that includes what clients report. Billed bars are solid,
+  zero-rated ones outlined and peer-to-peer hatched; zero-rated is named only when there is
+  some. The sentence under the chart says which figures are billed and
   which are a client's claim. A tower that names no `type` gets no switch. There is no
   chart library: the bars are flex boxes.
+- **Zero-rating** (`/zero-rating`, admins) lists every exemption; a client and a server also
+  have a button, since that is where one is looked at. Exempting a server that allows
+  ingress warns: clients choose their server.
 - **Writes are dialogs.** A two-choice field is a toggle group. A choice already made by
   where the dialog was opened from is stated, not asked. Editing opens at once with
   skeletons.

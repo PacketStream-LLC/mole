@@ -6,6 +6,7 @@ import {
   useDeleteServer,
   useServers,
   useSetServerMaintenance,
+  useSetZeroRating,
   useTowerInfo,
   useTunnels,
 } from "@/api/hooks";
@@ -16,6 +17,7 @@ import { DataTable, EmptyState, type Column } from "@/components/DataTable";
 import { Filters } from "@/components/Filters";
 import { Page } from "@/components/Page";
 import { Status } from "@/components/Status";
+import { publicServerWarning, ZeroRatingButton } from "@/components/ZeroRatingButton";
 import { Alert, AlertDescription, AlertTitle } from "@/components/reui/alert";
 import { Badge } from "@/components/reui/badge";
 import { Button } from "@/components/ui/button";
@@ -33,6 +35,7 @@ export function ServersPage() {
   const tunnels = useTunnels();
   const del = useDeleteServer();
   const maintenance = useSetServerMaintenance();
+  const zeroRating = useSetZeroRating();
 
   const isAdmin = info.data?.admin === true;
   const showOwner = isAdmin;
@@ -47,7 +50,14 @@ export function ServersPage() {
       header: "Server",
       render: (s) => (
         <div className="flex flex-col gap-0.5">
-          <span className="font-medium">{s.name?.trim() || "unnamed"}</span>
+          <span className="flex flex-wrap items-center gap-2 font-medium">
+            {s.name?.trim() || "unnamed"}
+            {s.zero_rated && (
+              <Badge variant="secondary" size="sm">
+                zero-rated
+              </Badge>
+            )}
+          </span>
           <span className="text-muted-foreground font-mono text-xs">{s.id}</span>
         </div>
       ),
@@ -113,7 +123,17 @@ export function ServersPage() {
       header: "",
       align: "end",
       render: (s) => (
-        <div className="flex justify-end gap-2">
+        <div className="flex flex-wrap justify-end gap-2">
+          {isAdmin && (
+            <ZeroRatingButton
+              subject={`server ${s.name || s.id}`}
+              covers="this server carries"
+              zeroRated={s.zero_rated === true}
+              warning={publicServerWarning(s)}
+              disabled={zeroRating.isPending}
+              onChange={(on) => zeroRating.mutate({ on, kind: "server", id: s.id })}
+            />
+          )}
           {isAdmin &&
             (s.maintenance ? (
               <Button
@@ -167,6 +187,14 @@ export function ServersPage() {
           <TriangleAlertIcon />
           <AlertTitle>The maintenance change did not apply</AlertTitle>
           <AlertDescription>{maintenance.error.message}</AlertDescription>
+        </Alert>
+      )}
+
+      {zeroRating.error && (
+        <Alert variant="destructive">
+          <TriangleAlertIcon />
+          <AlertTitle>The zero-rating change did not apply</AlertTitle>
+          <AlertDescription>{zeroRating.error.message}</AlertDescription>
         </Alert>
       )}
 

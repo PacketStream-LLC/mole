@@ -19,6 +19,7 @@ func TestRelayUsageCountsBilledBytesOnce(t *testing.T) {
 		{OwnerID: "a", Path: traffic.PathP2P, Leg: protocol.TrafficLegBoth, BytesUp: 100},
 		{OwnerID: "", Path: traffic.PathRelayed, Leg: protocol.TrafficLegBoth, BytesUp: 1000},
 		{OwnerID: "b", Path: traffic.PathRelayed, Leg: protocol.TrafficLegBoth, BytesDown: 5},
+		{OwnerID: "b", Path: traffic.PathRelayed, Rating: traffic.RatingZero, Leg: protocol.TrafficLegBoth, BytesDown: 500},
 	})
 	if len(usage) != 2 || usage["a"] != 13 || usage["b"] != 5 {
 		t.Fatalf("usage = %v, want a:13 b:5", usage)
@@ -51,7 +52,7 @@ func TestQuotaBudget(t *testing.T) {
 	if err := q.Allow(ctx, "a"); err != nil {
 		t.Fatalf("under the quota: %v", err)
 	}
-	if fq.last.OwnerID != "a" || fq.last.Path != traffic.PathRelayed ||
+	if fq.last.OwnerID != "a" || fq.last.Path != traffic.PathRelayed || fq.last.Rating != traffic.RatingStandard ||
 		!fq.last.From.Equal(time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)) {
 		t.Fatalf("query = %+v, want owner a, relayed, from the start of the month", fq.last)
 	}

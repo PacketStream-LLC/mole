@@ -194,6 +194,12 @@ type ClientInfo struct {
 	// Datagrams says a connected client's version can serve "udp" tunnels.
 	Datagrams   bool `json:"datagrams,omitempty"`
 	TunnelCount int  `json:"tunnel_count"`
+	// ZeroRated is set when an admin exempted this client's relayed traffic from
+	// billing. An exemption of the user it is signed in as does not show here.
+	ZeroRated bool `json:"zero_rated,omitempty"`
+	// UserID is the account a connected client is signed in with. Only reported to
+	// callers with global reach.
+	UserID string `json:"user_id,omitempty"`
 	// ServerID is the server this client holds its exporting session to. Empty when
 	// not attached.
 	ServerID string `json:"server_id,omitempty"`
@@ -240,6 +246,9 @@ type ServerInfo struct {
 	Clients int `json:"clients"`
 	// Ephemeral: see RegisterServerRequest.Ephemeral.
 	Ephemeral bool `json:"ephemeral,omitempty"`
+	// ZeroRated is set when an admin exempted the relayed traffic this server carries
+	// from billing.
+	ZeroRated bool `json:"zero_rated,omitempty"`
 	// PeerURL: see AnnouncePayload.PeerURL. Only reported to callers with global
 	// reach.
 	PeerURL   string `json:"peer_url,omitempty"`
@@ -255,6 +264,35 @@ type ServerMaintenanceResponse struct {
 	ServerID       string `json:"server_id"`
 	Maintenance    bool   `json:"maintenance"`
 	EvictedClients int    `json:"evicted_clients"`
+}
+
+// What a zero rating can name.
+const (
+	ZeroRatingClient = "client"
+	ZeroRatingServer = "server"
+	ZeroRatingUser   = "user"
+)
+
+// SetZeroRatingRequest exempts a client, server or user from relay billing.
+type SetZeroRatingRequest struct {
+	Kind string `json:"kind" enum:"client,server,user"`
+	ID   string `json:"id" minLength:"1" maxLength:"191" doc:"The client or server id, or the user id the auth provider gives the account"`
+	Note string `json:"note,omitempty" maxLength:"255" doc:"Why, for whoever reads the list later"`
+}
+
+type ZeroRatingInfo struct {
+	Kind string `json:"kind"`
+	ID   string `json:"id"`
+	// Name is the client's or server's.
+	Name string `json:"name,omitempty"`
+	Note string `json:"note,omitempty"`
+	// CreatedBy is the user who set it, empty for a credential without one.
+	CreatedBy string `json:"created_by,omitempty"`
+	CreatedAt string `json:"created_at"`
+}
+
+type ListZeroRatingsResponse struct {
+	ZeroRatings []ZeroRatingInfo `json:"zero_ratings"`
 }
 
 // ListServersResponse is returned by the server listing endpoint.
@@ -488,6 +526,7 @@ type TrafficRow struct {
 	SessionID     string `json:"session_id,omitempty"`
 	Leg           string `json:"leg,omitempty"`
 	Type          string `json:"type,omitempty" doc:"relayed: counted by a server. p2p: claimed by the exporting client, unverified"`
+	Rating        string `json:"rating,omitempty" doc:"zero: relayed traffic an admin exempted from billing. standard: all the rest"`
 	SrcIP         string `json:"src_ip,omitempty" doc:"Where the consumer connected from"`
 	DstIP         string `json:"dst_ip,omitempty" doc:"The server address the consumer reached"`
 	Protocol      string `json:"protocol,omitempty" doc:"tcp, or udp for WebRTC"`

@@ -44,6 +44,7 @@ type kafkaEvent struct {
 	TunnelID         string `json:"tunnel_id"`
 	Leg              string `json:"leg"`
 	Path             string `json:"path"`
+	Rating           string `json:"rating"`
 	ExporterClientID string `json:"exporter_client_id"`
 	OwnerID          string `json:"owner_id"`
 	ConsumerID       string `json:"consumer_id"`
@@ -129,6 +130,7 @@ func (k *Kafka) Write(ctx context.Context, events []Event) error {
 			TunnelID:         e.TunnelID,
 			Leg:              string(e.Leg),
 			Path:             e.Path,
+			Rating:           e.Rating,
 			ExporterClientID: e.ExporterClientID,
 			OwnerID:          e.OwnerID,
 			ConsumerID:       e.ConsumerID,

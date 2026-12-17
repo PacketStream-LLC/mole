@@ -117,6 +117,20 @@ type TrafficMinute struct {
 	// StreamsDenied counts refused consumer streams; DenyReason is the latest reason.
 	StreamsDenied uint64 `gorm:"not null;default:0"`
 	DenyReason    string `gorm:"size:255"`
+	// Rating is "zero" for relayed traffic its owner is not billed for, or empty. It is
+	// not in the key: a session has one rating for its whole life.
+	Rating string `gorm:"not null;size:16;default:''"`
+}
+
+// ZeroRating exempts the relayed traffic of one client, server or user from its owner's
+// budgets. An admin sets it; see tower.zeroRated for what each kind covers.
+type ZeroRating struct {
+	Kind string `gorm:"primaryKey;size:16"`
+	// SubjectID is a client or server id, or the user id the auth provider gives an account.
+	SubjectID string `gorm:"primaryKey;size:191"`
+	Note      string `gorm:"size:255"`
+	CreatedBy string `gorm:"size:191"`
+	CreatedAt time.Time
 }
 
 // AllModels returns every model for AutoMigrate.
@@ -126,5 +140,6 @@ func AllModels() []any {
 		&Tunnel{},
 		&Server{},
 		&TrafficMinute{},
+		&ZeroRating{},
 	}
 }

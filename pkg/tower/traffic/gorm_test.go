@@ -274,3 +274,52 @@ func TestGORMCountersDoNotOverflow(t *testing.T) {
 		t.Fatalf("got %+v, %v; want bytes up held at the largest value", row, err)
 	}
 }
+
+// A query tells zero-rated traffic from the rest, and names the rest "standard".
+func TestGORMQueryByRating(t *testing.T) {
+	g := newTestGORM(t)
+	ctx := context.Background()
+	zero := event("s1", "srv", protocol.TrafficLegBoth, base, 100, 0)
+	zero.Rating = RatingZero
+	if err := g.Write(ctx, []Event{zero, event("s2", "srv", protocol.TrafficLegBoth, base, 7, 0)}); err != nil {
+		t.Fatal(err)
+	}
+	q := Query{From: base.Add(-time.Hour), To: base.Add(time.Hour), GroupBy: []Dim{DimRating}}
+	rows, err := g.Query(ctx, q)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]uint64{}
+	for _, r := range rows {
+		got[r.Rating] = r.BytesUp
+	}
+	if len(got) != 2 || got[RatingZero] != 100 || got[RatingStandard] != 7 {
+		t.Fatalf("by rating = %v", got)
+	}
+	for rating, want := range map[string]uint64{RatingZero: 100, RatingStandard: 7} {
+		rows, err := g.Query(ctx, Query{From: q.From, To: q.To, Rating: rating})
+		if err != nil || len(rows) != 1 || rows[0].BytesUp != want {
+			t.Errorf("rating=%s: %v, %v; want %d", rating, rows, err, want)
+		}
+	}
+}
+
+// A denial that does not know its session is zero-rated shares that session's row, and
+// must not turn the bytes into billed ones, whichever comes first.
+func TestGORMRatingSurvivesADenial(t *testing.T) {
+	g := newTestGORM(t)
+	ctx := context.Background()
+	denial := event("s1", "srv", protocol.TrafficLegConsumer, base, 0, 0)
+	denial.StreamsDenied = 1
+	zero := event("s1", "srv", protocol.TrafficLegConsumer, base, 100, 0)
+	zero.Rating = RatingZero
+	for _, batch := range [][]Event{{denial, zero}, {denial}, {zero, denial}} {
+		if err := g.Write(ctx, batch); err != nil {
+			t.Fatal(err)
+		}
+	}
+	rows, err := g.Query(ctx, Query{From: base.Add(-time.Hour), To: base.Add(time.Hour), GroupBy: []Dim{DimRating}})
+	if err != nil || len(rows) != 1 || rows[0].Rating != RatingZero || rows[0].BytesUp != 200 {
+		t.Fatalf("rows = %+v, %v; want 200 zero-rated bytes", rows, err)
+	}
+}

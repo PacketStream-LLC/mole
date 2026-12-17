@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/PacketStream-LLC/mole/internal/model"
+	"github.com/PacketStream-LLC/mole/internal/protocol"
 	"github.com/PacketStream-LLC/mole/pkg/ownership"
 	"gorm.io/gorm"
 )
@@ -116,6 +117,9 @@ func (s *Server) deleteExpiredEphemeralClient(ctx context.Context, clientID stri
 		}
 		if result.RowsAffected != 1 {
 			return errEphemeralLeaseChanged
+		}
+		if err := deleteZeroRating(tx, protocol.ZeroRatingClient, clientID); err != nil {
+			return err
 		}
 		deleted = true
 		return nil
