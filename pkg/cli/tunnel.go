@@ -36,14 +36,17 @@ func newTunnelCmd() *cobra.Command {
 // tunnelJSON is a tunnel as --json prints it. Target and ProxyProtocol are there only
 // where the tower lets this caller manage the tunnel.
 type tunnelJSON struct {
-	ID            string                        `json:"id"`
-	Name          string                        `json:"name"`
-	ClientID      string                        `json:"client_id"`
-	ClientName    string                        `json:"client_name,omitempty"`
-	Target        string                        `json:"target,omitempty"`
-	Mode          protocol.TunnelMode           `json:"mode"`
-	ProxyProtocol protocol.ProxyProtocolVersion `json:"proxy_protocol,omitempty"`
-	DirectOnly    bool                          `json:"direct_only,omitempty"`
+	ID         string `json:"id"`
+	Name       string `json:"name"`
+	ClientID   string `json:"client_id"`
+	ClientName string `json:"client_name,omitempty"`
+	// ClientConnected says whether the client is on the tower now; absent where the
+	// caller may not list clients.
+	ClientConnected *bool                         `json:"client_connected,omitempty"`
+	Target          string                        `json:"target,omitempty"`
+	Mode            protocol.TunnelMode           `json:"mode"`
+	ProxyProtocol   protocol.ProxyProtocolVersion `json:"proxy_protocol,omitempty"`
+	DirectOnly      bool                          `json:"direct_only,omitempty"`
 }
 
 // modeLabel is a tunnel's mode as the human-readable output shows it.
@@ -75,6 +78,7 @@ func writeTunnelsJSON(ctx context.Context, out io.Writer, rest *towerclient.REST
 	}
 	want := ""
 	names := map[string]string{}
+	connected := map[string]*bool{}
 	if mine {
 		if want = clientID; want == "" {
 			want = res.ClientID
@@ -83,13 +87,14 @@ func writeTunnelsJSON(ctx context.Context, out io.Writer, rest *towerclient.REST
 		// A name is decoration: a caller who may not list clients still gets the ids.
 		for _, c := range list.Clients {
 			names[c.ID] = c.Name
+			connected[c.ID] = &c.Connected
 		}
 	}
 	for _, t := range resp.Tunnels {
 		if want != "" && t.ClientID != want {
 			continue
 		}
-		row := tunnelJSON{ID: t.ID, Name: t.Name, ClientID: t.ClientID, ClientName: names[t.ClientID], Mode: t.Mode, DirectOnly: t.DirectOnly}
+		row := tunnelJSON{ID: t.ID, Name: t.Name, ClientID: t.ClientID, ClientName: names[t.ClientID], ClientConnected: connected[t.ClientID], Mode: t.Mode, DirectOnly: t.DirectOnly}
 		if mine {
 			// A tunnel the caller reaches but may not manage keeps its target to itself; a tower that fails is an error.
 			d, err := rest.GetTunnelConfig(ctx, t.ID)

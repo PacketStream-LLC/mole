@@ -12,6 +12,8 @@ import SwiftUI
         struct Row: Decodable, Identifiable {
             let id, name, client_id, mode: String
             var client_name, target, proxy_protocol: String?
+            /// Whether its machine is on the tower now; not said where this sign-in may not list machines.
+            var client_connected: Bool?
             /// Only said when on: a direct tunnel that is refused rather than relayed.
             var direct_only: Bool?
         }
@@ -98,6 +100,9 @@ import SwiftUI
     /// This Mac's tunnels with their targets, and every tunnel it reaches on the tower; nil until they have been read.
     private(set) var mine: TunnelList?
     private(set) var reachable: TunnelList?
+    /// Another machine's tunnels by its client id, as `mole tunnel list --json --client` gives them:
+    /// with their targets where this sign-in may manage them.
+    private(set) var theirs: [String: TunnelList] = [:]
     /// Why the tunnels could not be listed; the last lists stand meanwhile.
     private(set) var tunnelsError = ""
     /// Why the tower could not be asked who is signed in; the last answer stands meanwhile.
@@ -239,6 +244,7 @@ import SwiftUI
         }
         if identity == nil {
             (mine, reachable, tunnelsError, traffic) = (nil, nil, "", nil)
+            theirs = [:]
         } else if unreachable.isEmpty {
             async let own = run(["tunnel", "list", "--json"])
             async let all = run(["list", "--json"])
@@ -260,18 +266,24 @@ import SwiftUI
         reconcile()
     }
 
-    /// Adds a tunnel to this Mac, as `mole tunnel add` does; what the CLI said when it refused, or nothing.
-    func addTunnel(target: String, name: String, mode: String, proxyProtocol: String, directOnly: Bool) async -> String {
+    /// Reads another machine's tunnels; one this sign-in may not manage keeps what was known of it.
+    func loadTunnels(of client: String) async {
+        let r = await run(["tunnel", "list", "--json", "--client", client])
+        if r.ok, let list = try? JSONDecoder().decode(TunnelList.self, from: Data(r.out.utf8)) { theirs[client] = list }
+    }
+
+    /// Adds a tunnel to this Mac, or to the machine named, as `mole tunnel add` does; what the CLI said when it refused, or nothing.
+    func addTunnel(on client: String = "", target: String, name: String, mode: String, proxyProtocol: String, directOnly: Bool) async -> String {
         var arguments = ["tunnel", "add", "--json"]
         if !name.isEmpty { arguments += ["--name", name] }
         if !mode.isEmpty { arguments += ["--mode", mode] }
         if mode == "direct", directOnly { arguments.append("--direct-only") }
         if !proxyProtocol.isEmpty { arguments += ["--proxy-protocol", proxyProtocol] }
-        return await change(arguments + ["--", target])
+        return await change(arguments + ["--", target], on: client)
     }
 
     /// Changes a tunnel in place, so it keeps its id; what the CLI said when it refused, or nothing.
-    func editTunnel(_ id: String, target: String, name: String, mode: String, proxyProtocol: String, directOnly: Bool?) async -> String {
+    func editTunnel(_ id: String, on client: String = "", target: String, name: String, mode: String, proxyProtocol: String, directOnly: Bool?) async -> String {
         // An empty PROXY protocol turns the header off; an empty name or mode leaves them as they are.
         var arguments = ["tunnel", "edit", "--target", target, "--proxy-protocol", proxyProtocol]
         if !name.isEmpty { arguments += ["--name", name] }
@@ -279,17 +291,21 @@ import SwiftUI
         // Only a direct tunnel has it, and the tower clears it itself when the mode becomes relayed.
         // nil is unchanged, and sends nothing: a tower older than the option refuses a field it does not know.
         if mode == "direct", let directOnly { arguments.append("--direct-only=\(directOnly)") }
-        return await change(arguments + ["--", id])
+        return await change(arguments + ["--", id], on: client)
     }
 
     /// Removes a tunnel by id; what the CLI said when it refused, or nothing.
-    func removeTunnel(_ id: String) async -> String {
-        await change(["tunnel", "remove", "--", id])
+    func removeTunnel(_ id: String, on client: String = "") async -> String {
+        await change(["tunnel", "remove", "--", id], on: client)
     }
 
-    private func change(_ arguments: [String]) async -> String {
+    /// client is the machine the tunnel is on, empty for this Mac.
+    private func change(_ arguments: [String], on client: String) async -> String {
+        var arguments = arguments
+        if !client.isEmpty { arguments.insert(contentsOf: ["--client", client], at: 2) }
         let done = await run(arguments)
         await refresh()
+        if !client.isEmpty { await loadTunnels(of: client) }
         if done.ok { return "" }
         return done.said.isEmpty ? "The mole CLI did not run." : Self.reason(done.said)
     }

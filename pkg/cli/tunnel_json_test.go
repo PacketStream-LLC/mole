@@ -36,7 +36,7 @@ func TestTunnelListsAsJSON(t *testing.T) {
 			}
 			w.Write([]byte(`{"id":"t1","name":"web","client_id":"c1","target":"127.0.0.1:8080","mode":"relayed"}`))
 		case "/v1/clients":
-			w.Write([]byte(`{"clients":[{"id":"c1","name":"mac"},{"id":"c2","name":"nas"}]}`))
+			w.Write([]byte(`{"clients":[{"id":"c1","name":"mac","connected":true},{"id":"c2","name":"nas"}]}`))
 		default:
 			http.NotFound(w, r)
 		}
@@ -62,7 +62,7 @@ func TestTunnelListsAsJSON(t *testing.T) {
 	if got, want := run(newTunnelCmd(), "list"), `{"client_id":"c1","tunnels":[{"id":"t1","name":"web","client_id":"c1","target":"127.0.0.1:8080","mode":"relayed"}]}`+"\n"; got != want {
 		t.Fatalf("tunnel list:\n%s\nwant:\n%s", got, want)
 	}
-	if got, want := run(newClientListCmd()), `{"client_id":"c1","tunnels":[{"id":"t1","name":"web","client_id":"c1","client_name":"mac","mode":"relayed"},{"id":"t2","name":"db","client_id":"c2","client_name":"nas","mode":"direct","direct_only":true}]}`+"\n"; got != want {
+	if got, want := run(newClientListCmd()), `{"client_id":"c1","tunnels":[{"id":"t1","name":"web","client_id":"c1","client_name":"mac","client_connected":true,"mode":"relayed"},{"id":"t2","name":"db","client_id":"c2","client_name":"nas","client_connected":false,"mode":"direct","direct_only":true}]}`+"\n"; got != want {
 		t.Fatalf("list:\n%s\nwant:\n%s", got, want)
 	}
 
