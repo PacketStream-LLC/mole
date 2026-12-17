@@ -1,5 +1,6 @@
 # Cuts a GitHub Release for a v* tag: the client binaries for every platform plus
-# SHA256SUMS. The matching mole-server image is pushed by publish.yml on the same tag.
+# SHA256SUMS, then the Mac app (Mole.dmg), signed and notarized. The matching mole-server
+# image is pushed by publish.yml on the same tag.
 #
 #   git tag -a v0.1.0 -m v0.1.0 && git push origin v0.1.0
 name: release
@@ -46,3 +47,54 @@ jobs:
           prerelease=""
           case "$TAG" in *-*) prerelease="--prerelease" ;; esac
           gh release create "$TAG" dist/* --verify-tag --generate-notes --title "$TAG" $prerelease
+
+  # After the release, so a Mac or notary failure never holds the binaries back; re-run this
+  # job alone to try again. The `release` environment gives its secrets to v* tags only.
+  mac-app:
+    name: Build, sign and notarize the Mac app
+    needs: release
+    runs-on: xcode-27
+    timeout-minutes: 60
+    environment: release
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: false
+
+      - name: Put the signing certificate in a keychain of its own
+        env:
+          P12: ${{ secrets.DEVELOPER_ID_P12 }}
+          P12_PASSWORD: ${{ secrets.DEVELOPER_ID_P12_PASSWORD }}
+        run: |
+          keychain="$RUNNER_TEMP/signing.keychain-db"
+          password=$(openssl rand -hex 16)
+          security create-keychain -p "$password" "$keychain"
+          security set-keychain-settings -lut 7200 "$keychain"
+          security unlock-keychain -p "$password" "$keychain"
+          echo "$P12" | base64 --decode > "$RUNNER_TEMP/signing.p12"
+          security import "$RUNNER_TEMP/signing.p12" -f pkcs12 -k "$keychain" -P "$P12_PASSWORD" -T /usr/bin/codesign
+          rm "$RUNNER_TEMP/signing.p12"
+          security set-key-partition-list -S apple-tool:,apple: -s -k "$password" "$keychain" > /dev/null
+          security list-keychains -d user -s "$keychain" login.keychain-db
+
+      - name: Build, sign and notarize
+        env:
+          NOTARY_KEY_P8: ${{ secrets.NOTARY_KEY_P8 }}
+          NOTARY_KEY_ID: ${{ secrets.NOTARY_KEY_ID }}
+          NOTARY_ISSUER_ID: ${{ secrets.NOTARY_ISSUER_ID }}
+        run: |
+          export NOTARY_KEY="$RUNNER_TEMP/notary.p8"
+          echo "$NOTARY_KEY_P8" > "$NOTARY_KEY"
+          VERSION="${GITHUB_REF_NAME#v}" apps/apple/MoleClient/release-app.sh
+
+      - name: Add it to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "$GITHUB_REF_NAME" build/release/Mole.dmg --clobber

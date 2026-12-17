@@ -44,21 +44,26 @@ VERSION=0.2.0 apps/apple/MoleClient/make-app.sh   # build/Mole.app, both archite
 The script signs ad hoc unless `SIGN_IDENTITY` names a certificate, so it never picks
 one from the keychain on its own.
 
-A release's app is built by hand, after the tag, on a Mac that has the team's Developer ID
-certificate in its keychain and an account on the team signed in to Xcode. The team is
-`NUP54B832L` unless `TEAM` says otherwise:
+A release's app is built by `release.yml` once the release exists, with
+`release-app.sh`, which signs with the team's Developer ID certificate (`NUP54B832L` unless
+`TEAM` says otherwise), stops unless the app and the CLI in it both carry the team's id, has
+Apple notarize the app, and puts it in a disk image laid out by Finder. If only that job
+fails, re-run it alone. `Mole.dmg` is not in `SHA256SUMS`.
+
+The `release` environment, open to `v*` tags only, holds what it needs:
+`DEVELOPER_ID_P12` (base64) and `DEVELOPER_ID_P12_PASSWORD`, and an App Store Connect team
+key with the Developer role as `NOTARY_KEY_P8`, `NOTARY_KEY_ID` and `NOTARY_ISSUER_ID`.
+Before replacing one, check that it belongs to the team: the script checks the certificate
+but not the key, and submitting under another team's key puts that account at risk. The
+certificate expires on 2028-01-15.
+
+By hand it needs the certificate in the keychain, and without `NOTARY_KEY` an account on
+the team signed in to Xcode:
 
 ```sh
 VERSION=0.3.1 apps/apple/MoleClient/release-app.sh    # build/release/Mole.dmg
 gh release upload v0.3.1 build/release/Mole.dmg
 ```
-
-`release-app.sh` signs with that certificate, stops unless the app and the CLI in it both
-carry the team's id, has Apple notarize the app through Xcode's account, and puts the
-stapled app in a disk image laid out by Finder (it asks once to control Finder). No
-workflow does this and no signing or notary secret is kept anywhere: a notary key belongs
-to one Apple team, and submitting under another team's key puts that account at risk.
-`Mole.dmg` is not in `SHA256SUMS`.
 
 The app finds a newer release by running `mole update check --json --asset Mole.dmg`: as
 it opens and once a day while "Check for updates automatically" is on, and from "Check

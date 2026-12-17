@@ -3,9 +3,10 @@
 # and stapled, in build/release/Mole.dmg.
 #   VERSION=0.3.1 apps/apple/MoleClient/release-app.sh
 # TEAM is the Apple team that signs and notarizes (default: the one mole ships under).
-# Run it on a Mac whose keychain has that certificate and whose Xcode (Settings > Accounts) is
-# signed in to an account on the team: the notary submission goes through Xcode's account, so
-# there is no key to keep. Nothing here runs in CI.
+# The keychain must have that certificate. Apple notarizes it through the account signed in to
+# Xcode (Settings > Accounts), or, where there is none, as in release.yml, through an App Store
+# Connect team key: NOTARY_KEY (the .p8 file), NOTARY_KEY_ID and NOTARY_ISSUER_ID. Either must
+# belong to TEAM: submitting through another team puts that team's account at risk.
 set -eu
 team=${TEAM:-NUP54B832L}
 version=${VERSION:?set VERSION, as in VERSION=0.3.1}
@@ -31,6 +32,19 @@ for code in "$app" "$app/Contents/Helpers/mole"; do
 done
 identity=$(codesign -dvv "$app" 2>&1 | sed -n 's/^Authority=\(Developer ID Application: .*\)$/\1/p')
 
+if [ -n "${NOTARY_KEY:-}" ]; then
+  mkdir "$out/app"
+  ditto "$app" "$out/app/Mole.app"
+  ditto -c -k --keepParent "$app" "$out/Mole.zip"
+  set -- --key "$NOTARY_KEY" --key-id "$NOTARY_KEY_ID" --issuer "$NOTARY_ISSUER_ID"
+  xcrun notarytool submit "$out/Mole.zip" "$@" --wait --timeout 30m > "$out/notary.log" || { cat "$out/notary.log" >&2; exit 1; }
+  cat "$out/notary.log"
+  # A rejected app has no ticket to staple; Apple's log says why.
+  xcrun stapler staple "$out/app/Mole.app" || {
+    xcrun notarytool log "$(sed -n 's/^ *id: //p' "$out/notary.log" | head -1)" "$@" >&2
+    exit 1
+  }
+else
 cat > "$out/upload.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -53,6 +67,7 @@ until xcodebuild -exportNotarizedApp -archivePath "$out/Mole.xcarchive" -exportP
   [ "$n" -lt 60 ] || { cat "$out/notary.log" >&2; exit 1; }
   sleep 30
 done
+fi
 xcrun stapler validate "$out/app/Mole.app"
 
 # The disk image: the app beside an Applications shortcut, over an arrow. Finder lays the window
