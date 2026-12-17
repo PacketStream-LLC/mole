@@ -194,6 +194,7 @@ func (s *Server) dispatch(ctx context.Context, conn *rpcConn, env protocol.Envel
 		conn.setEndpoints(h.Endpoints)
 		conn.transports = h.Transports
 		conn.peerToPeer = h.PeerToPeer
+		conn.datagrams = h.Datagrams
 		s.hub.add(conn)
 		if s.cluster != nil {
 			// Later changes to what the agent advertises reach the other towers.
@@ -392,6 +393,18 @@ func (s *Server) handleBrokerRequest(ctx context.Context, req *rpcConn, env prot
 		return
 	}
 
+	// An agent from before UDP tunnels would open one as TCP, so neither end may be one.
+	if tunnel.Protocol == protocol.ProtocolUDP {
+		if !req.datagrams {
+			s.sendError(req, env.ID, "this is a UDP tunnel, and this version of mole cannot open one: update it")
+			return
+		}
+		if exporter, ok := s.hub.client(tunnel.ClientID); ok && !exporter.datagrams {
+			s.sendError(req, env.ID, "this is a UDP tunnel, and the client serving it runs a version of mole that cannot: update it there")
+			return
+		}
+	}
+
 	// Peer-to-peer is an optimization over relayed, so it is tried first and falls back.
 	// ForceRelay comes from a consumer whose ICE failed; the tower cannot observe that
 	// and takes its word.
@@ -516,6 +529,7 @@ func (s *Server) brokerPeerToPeer(ctx context.Context, req *rpcConn, env protoco
 		Mode:      protocol.ModeDirect,
 		Endpoint:  endpoint,
 		Ticket:    ticket,
+		Protocol:  tunnel.Protocol,
 	}
 	respPayload, _ := json.Marshal(resp)
 	return req.send(protocol.Envelope{Type: protocol.MsgBrokerResponse, ID: env.ID, Payload: respPayload}) == nil
@@ -588,6 +602,7 @@ func (s *Server) brokerRelayed(ctx context.Context, req *rpcConn, env protocol.E
 		Endpoint:  endpoint,
 		Fallbacks: endpoints[1:],
 		Ticket:    ticket,
+		Protocol:  tunnel.Protocol,
 	}
 	respPayload, _ := json.Marshal(resp)
 	_ = req.send(protocol.Envelope{Type: protocol.MsgBrokerResponse, ID: env.ID, Payload: respPayload})

@@ -123,6 +123,9 @@
           "created_at": {
             "type": "string"
           },
+          "datagrams": {
+            "type": "boolean"
+          },
           "ephemeral": {
             "type": "boolean"
           },
@@ -239,6 +242,14 @@
             "type": "string"
           },
           "name": {
+            "type": "string"
+          },
+          "protocol": {
+            "enum": [
+              "",
+              "tcp",
+              "udp"
+            ],
             "type": "string"
           },
           "proxy_protocol": {
@@ -1175,6 +1186,9 @@
           "name": {
             "type": "string"
           },
+          "protocol": {
+            "type": "string"
+          },
           "proxy_protocol": {
             "type": "string"
           },
@@ -1215,6 +1229,9 @@
             "type": "string"
           },
           "name": {
+            "type": "string"
+          },
+          "protocol": {
             "type": "string"
           },
           "proxy_protocol": {
@@ -1258,6 +1275,9 @@
             "type": "string"
           },
           "name": {
+            "type": "string"
+          },
+          "protocol": {
             "type": "string"
           }
         },

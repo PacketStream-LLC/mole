@@ -216,6 +216,7 @@ export function TunnelsPage() {
             name: editing.data.name,
             target: editing.data.target,
             mode: editing.data.mode,
+            protocol: editing.data.protocol === "udp" ? "udp" : "tcp",
             direct_only: editing.data.direct_only ?? false,
             client_id: editing.data.client_id,
           }

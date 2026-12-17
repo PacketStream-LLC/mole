@@ -62,11 +62,11 @@ struct TunnelSettings: View {
         }
         .alert("Bind \(binding?.name ?? "") to a Port", isPresented: Binding(get: { binding != nil }, set: { if !$0 { binding = nil } }), presenting: binding) { tunnel in
             TextField("Port", text: $port)
-            Button("Bind") { mole.bind(tunnel.id, to: "tcp:127.0.0.1:\(port)") }
+            Button("Bind") { mole.bind(tunnel.id, to: "\(tunnel.udp ? "udp" : "tcp"):127.0.0.1:\(port)") }
                 .disabled(!(Int(port).map { (1...65535).contains($0) } ?? false))
             Button("Cancel", role: .cancel) {}
-        } message: { _ in
-            Text("Connections to this port on this Mac go to the tunnel, while mole is open.")
+        } message: { tunnel in
+            Text("\(tunnel.udp ? "UDP packets" : "Connections") to this port on this Mac go to the tunnel, while mole is open.")
         }
     }
 
@@ -158,10 +158,10 @@ struct TunnelSettings: View {
                 if let problem = mole.bindErrors[tunnel.id] {
                     Text(problem).foregroundStyle(.red)
                 } else if let place = mole.binds[tunnel.id] {
-                    // "tcp:127.0.0.1:15432" or "uds:/path", shown without its kind.
+                    // "tcp:127.0.0.1:15432", "udp:127.0.0.1:15353" or "uds:/path", shown without its kind.
                     Text("Bound to \(String(place.dropFirst(4)))")
                 } else {
-                    Text([tunnel.target, tunnel.direct_only == true ? "Direct only" : tunnel.mode.capitalized, tunnel.proxy_protocol.map { "PROXY \($0)" }].compactMap { $0 }.joined(separator: " · "))
+                    Text([tunnel.target, tunnel.udp ? "UDP" : nil, tunnel.direct_only == true ? "Direct only" : tunnel.mode.capitalized, tunnel.proxy_protocol.map { "PROXY \($0)" }].compactMap { $0 }.joined(separator: " · "))
                 }
             }
             .font(.caption).foregroundStyle(.secondary)
@@ -177,7 +177,8 @@ struct TunnelSettings: View {
                     port = ""
                     binding = tunnel
                 }
-                Button("Export to Socket…") { exportSocket(tunnel) }
+                // A socket carries a stream, not datagrams.
+                if !tunnel.udp { Button("Export to Socket…") { exportSocket(tunnel) } }
             } else {
                 Button("Stop Binding") { mole.bind(tunnel.id, to: nil) }
             }
@@ -188,7 +189,8 @@ struct TunnelSettings: View {
             Divider()
         }
         Button("Copy ID") { copy(tunnel.id) }
-        Button("Copy Connect Command") { copy("mole connect \(tunnel.id)") }
+        // It pipes a stream, so it refuses a UDP tunnel.
+        if !tunnel.udp { Button("Copy Connect Command") { copy("mole connect \(tunnel.id)") } }
         if manage {
             Divider()
             Button("Remove…", role: .destructive) { removing = tunnel }
@@ -221,6 +223,7 @@ struct AddTunnelSheet: View {
     private let client: String
     @State private var target: String
     @State private var name: String
+    @State private var udp: Bool
     @State private var mode: String
     @State private var proxyProtocol: String
     @State private var directOnly: Bool
@@ -230,6 +233,7 @@ struct AddTunnelSheet: View {
         self.client = client
         _target = State(initialValue: editing?.target ?? "")
         _name = State(initialValue: editing?.name ?? "")
+        _udp = State(initialValue: editing?.udp ?? false)
         _mode = State(initialValue: editing?.mode ?? "")
         _proxyProtocol = State(initialValue: editing?.proxy_protocol ?? "")
         _directOnly = State(initialValue: editing?.direct_only ?? false)
@@ -248,10 +252,18 @@ struct AddTunnelSheet: View {
                         Text("Target")
                         Text(client.isEmpty ? "A port on this Mac, or host:port as this Mac reaches it, such as 10.0.0.5:22." : "A port on that machine, or host:port as that machine reaches it, such as 10.0.0.5:22.")
                     }
-                    TextField(text: $name, prompt: Text(verbatim: wrong.isEmpty ? Self.port(typed) : "")) {
+                    TextField(text: $name, prompt: Text(verbatim: wrong.isEmpty ? Self.port(typed) + (udp ? "-udp" : "") : "")) {
                         Text("Name")
-                        Text("How it is listed. Left empty, it is the port.")
+                        Text(udp ? "How it is listed. Left empty, it is the port and -udp." : "How it is listed. Left empty, it is the port.")
                     }
+                    Picker(selection: $udp) {
+                        Text("TCP").tag(false)
+                        Text("UDP").tag(true)
+                    } label: {
+                        Text("Protocol")
+                        Text(editing == nil ? "What the service speaks. It cannot be changed later." : "Fixed. Add another tunnel for the other one.")
+                    }
+                    .disabled(editing != nil)
                 } footer: {
                     if !typed.isEmpty, !wrong.isEmpty { Text(wrong).foregroundStyle(.red) }
                 }
@@ -268,13 +280,16 @@ struct AddTunnelSheet: View {
                             Text("If a peer-to-peer connection cannot be made, the connection fails instead of going through a mole server.")
                         }
                     }
-                    Picker(selection: $proxyProtocol) {
-                        Text("Off").tag("")
-                        Text("Version 1").tag("v1")
-                        Text("Version 2").tag("v2")
-                    } label: {
-                        Text("PROXY Protocol")
-                        Text("Tells the service who connected. Only for a service that expects it.")
+                    // The header opens a connection, which UDP has none of.
+                    if !udp {
+                        Picker(selection: $proxyProtocol) {
+                            Text("Off").tag("")
+                            Text("Version 1").tag("v1")
+                            Text("Version 2").tag("v2")
+                        } label: {
+                            Text("PROXY Protocol")
+                            Text("Tells the service who connected. Only for a service that expects it.")
+                        }
                     }
                 } footer: {
                     Text(modeNote)
@@ -295,7 +310,7 @@ struct AddTunnelSheet: View {
                         if let editing {
                             error = await mole.editTunnel(editing.id, on: client, target: typed, name: name, mode: mode, proxyProtocol: proxyProtocol, directOnly: directOnly == (editing.direct_only ?? false) ? nil : directOnly)
                         } else {
-                            error = await mole.addTunnel(on: client, target: typed, name: name, mode: mode, proxyProtocol: proxyProtocol, directOnly: directOnly)
+                            error = await mole.addTunnel(on: client, target: typed, name: name, udp: udp, mode: mode, proxyProtocol: proxyProtocol, directOnly: directOnly)
                         }
                         busy = false
                         if error.isEmpty { dismiss() }
@@ -306,7 +321,7 @@ struct AddTunnelSheet: View {
             }
             .padding(16)
         }
-        .frame(width: 560, height: 520)
+        .frame(width: 560, height: 580)
         .interactiveDismissDisabled(busy)
     }
 

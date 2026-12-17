@@ -54,6 +54,7 @@ type presenceRecord struct {
 	Draining    bool                `json:"draining,omitempty"`
 	Transports  []string            `json:"transports,omitempty"`
 	PeerToPeer  bool                `json:"p2p,omitempty"`
+	Datagrams   bool                `json:"datagrams,omitempty"`
 	DenyIngress bool                `json:"deny_ingress,omitempty"`
 }
 
@@ -360,6 +361,7 @@ func (c *cluster) record(conn *rpcConn) presenceRecord {
 		Draining:    conn.draining,
 		Transports:  conn.transports,
 		PeerToPeer:  conn.peerToPeer,
+		Datagrams:   conn.datagrams,
 		DenyIngress: conn.denyIngress,
 	}
 }
@@ -491,6 +493,7 @@ func (c *cluster) remoteConn(rec presenceRecord) *rpcConn {
 		draining:    rec.Draining,
 		transports:  rec.Transports,
 		peerToPeer:  rec.PeerToPeer,
+		datagrams:   rec.Datagrams,
 		denyIngress: rec.DenyIngress,
 		remote:      &remoteRef{cluster: c, node: rec.Node},
 		waiters:     map[string]chan protocol.Envelope{},

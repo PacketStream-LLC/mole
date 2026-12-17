@@ -47,6 +47,8 @@ type Tunnel struct {
 	Name     string `gorm:"uniqueIndex:idx_tunnel_client_name;size:191"`
 	Target   string `gorm:"size:255"`
 	Mode     string `gorm:"size:32"`
+	// Protocol is "udp" for a tunnel that carries datagrams, or empty for TCP.
+	Protocol string `gorm:"size:8;not null;default:''"`
 	// ProxyProtocol is the PROXY protocol version ("v1", "v2") the target is sent, or
 	// empty for none.
 	ProxyProtocol string `gorm:"size:8;not null;default:''"`

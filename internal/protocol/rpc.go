@@ -119,6 +119,9 @@ type HelloPayload struct {
 	// PeerToPeer reports that this agent answers WebRTC offers, so the tower may
 	// broker a "direct" session to it. Dialing WebRTC (Transports) does not imply it.
 	PeerToPeer bool `json:"peer_to_peer,omitempty"`
+	// Datagrams reports that this agent can serve and consume "udp" tunnels. The tower
+	// refuses those to an agent from before them, which would treat one as TCP.
+	Datagrams bool `json:"datagrams,omitempty"`
 }
 
 type HelloAckPayload struct {
@@ -262,6 +265,8 @@ type BrokerResponsePayload struct {
 	Fallbacks []Endpoint `json:"fallbacks,omitempty"`
 	// Ticket is the one-time credential the consumer presents on the data connection.
 	Ticket string `json:"ticket"`
+	// Protocol is the tunnel's, so the consumer knows how to frame what it sends.
+	Protocol TunnelProtocol `json:"protocol,omitempty"`
 }
 
 // RenewedPayload returns an ephemeral client's extended lease.

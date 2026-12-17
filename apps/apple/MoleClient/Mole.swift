@@ -16,6 +16,9 @@ import SwiftUI
             var client_connected: Bool?
             /// Only said when on: a direct tunnel that is refused rather than relayed.
             var direct_only: Bool?
+            /// "udp" for a tunnel that carries datagrams; not said for TCP.
+            var `protocol`: String?
+            var udp: Bool { self.protocol == "udp" }
         }
 
         var client_id = ""
@@ -273,12 +276,13 @@ import SwiftUI
     }
 
     /// Adds a tunnel to this Mac, or to the machine named, as `mole tunnel add` does; what the CLI said when it refused, or nothing.
-    func addTunnel(on client: String = "", target: String, name: String, mode: String, proxyProtocol: String, directOnly: Bool) async -> String {
+    func addTunnel(on client: String = "", target: String, name: String, udp: Bool, mode: String, proxyProtocol: String, directOnly: Bool) async -> String {
         var arguments = ["tunnel", "add", "--json"]
         if !name.isEmpty { arguments += ["--name", name] }
         if !mode.isEmpty { arguments += ["--mode", mode] }
         if mode == "direct", directOnly { arguments.append("--direct-only") }
-        if !proxyProtocol.isEmpty { arguments += ["--proxy-protocol", proxyProtocol] }
+        if udp { arguments += ["--protocol", "udp"] }
+        if !udp, !proxyProtocol.isEmpty { arguments += ["--proxy-protocol", proxyProtocol] }
         return await change(arguments + ["--", target], on: client)
     }
 
@@ -481,7 +485,7 @@ import SwiftUI
         guard let place = binds[id] else { return }
         let p = Process()
         p.executableURL = cli
-        p.arguments = ["export", place.hasPrefix("uds:") ? "--uds" : "--tcp", String(place.dropFirst(4)), "--", id]
+        p.arguments = ["export", "--\(place.prefix(3))", String(place.dropFirst(4)), "--", id]
         let errors = Pipe()
         p.standardOutput = FileHandle.nullDevice
         p.standardError = errors

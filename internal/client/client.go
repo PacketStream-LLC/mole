@@ -37,6 +37,8 @@ type Client struct {
 	// tunnelProxyProtocol maps tunnel_id -> the PROXY protocol version its target is sent,
 	// for the tunnels that have one.
 	tunnelProxyProtocol map[string]protocol.ProxyProtocolVersion
+	// tunnelUDP holds the tunnels whose target takes datagrams.
+	tunnelUDP map[string]bool
 	// attached is the server id this client holds a session to, or empty.
 	attached        string
 	attachedSession transport.Session
@@ -248,16 +250,22 @@ func (c *Client) register(ctx context.Context) error {
 func (c *Client) replaceTargets(tunnels []protocol.TunnelAssignment) {
 	targets := make(map[string]string, len(tunnels))
 	proxy := make(map[string]protocol.ProxyProtocolVersion)
+	udp := make(map[string]bool)
+	c.targetMu.Lock()
+	defer c.targetMu.Unlock()
 	for _, t := range tunnels {
 		targets[t.ID] = t.Target
 		if t.ProxyProtocol != protocol.ProxyProtocolNone {
 			proxy[t.ID] = t.ProxyProtocol
 		}
+		// It never changes, and an older tower of the same deployment does not send it.
+		if t.Protocol == protocol.ProtocolUDP || c.tunnelUDP[t.ID] {
+			udp[t.ID] = true
+		}
 	}
-	c.targetMu.Lock()
 	c.tunnelTargets = targets
 	c.tunnelProxyProtocol = proxy
-	c.targetMu.Unlock()
+	c.tunnelUDP = udp
 }
 
 // requestAttach asks the tower to authorize attaching to a server and returns the
@@ -309,6 +317,12 @@ func (c *Client) proxyProtocolFor(tunnelID string) protocol.ProxyProtocolVersion
 	c.targetMu.RLock()
 	defer c.targetMu.RUnlock()
 	return c.tunnelProxyProtocol[tunnelID]
+}
+
+func (c *Client) isUDP(tunnelID string) bool {
+	c.targetMu.RLock()
+	defer c.targetMu.RUnlock()
+	return c.tunnelUDP[tunnelID]
 }
 
 func (c *Client) attachedServer() string {
@@ -444,6 +458,6 @@ func (c *Client) validateTicket(t, tunnelID string) (string, bool) {
 	return c.targetFor(tunnelID)
 }
 
-func dialLocal(target string) (net.Conn, error) {
-	return net.DialTimeout("tcp", target, 10*time.Second)
+func dialLocal(network, target string) (net.Conn, error) {
+	return net.DialTimeout(network, target, 10*time.Second)
 }

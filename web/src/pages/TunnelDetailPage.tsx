@@ -127,6 +127,7 @@ export function TunnelDetailPage() {
             name: config.data.name,
             target: config.data.target,
             mode: config.data.mode,
+            protocol: config.data.protocol === "udp" ? "udp" : "tcp",
             direct_only: config.data.direct_only ?? false,
             client_id: config.data.client_id,
           }
@@ -154,32 +155,36 @@ export function TunnelDetailPage() {
           error={config.error}
           target={config.data?.target}
           mode={modeLabel(config.data ?? tunnel)}
+          udp={tunnel.protocol === "udp"}
         />
       </section>
 
       <Traffic tunnelId={tunnel.id} scope="this tunnel" />
 
-      <section className="flex min-h-0 flex-1 flex-col gap-3" aria-labelledby="terminal-heading">
-        <div className="flex flex-col gap-1">
-          <h2 id="terminal-heading" className="text-base font-medium">
-            Terminal
-          </h2>
-          <p className="text-muted-foreground text-sm">
-            Send raw bytes through this tunnel from your browser, the same path any other
-            consumer takes.
-          </p>
-        </div>
-        <Suspense
-          fallback={
-            <div role="status" className="flex min-h-56 items-center justify-center gap-2 border">
-              <Spinner aria-hidden="true" />
-              <span className="sr-only">Loading terminal…</span>
-            </div>
-          }
-        >
-          <TunnelTerminal tunnel={tunnel} />
-        </Suspense>
-      </section>
+      {/* The terminal is a byte stream, which a UDP tunnel is not. */}
+      {tunnel.protocol !== "udp" && (
+        <section className="flex min-h-0 flex-1 flex-col gap-3" aria-labelledby="terminal-heading">
+          <div className="flex flex-col gap-1">
+            <h2 id="terminal-heading" className="text-base font-medium">
+              Terminal
+            </h2>
+            <p className="text-muted-foreground text-sm">
+              Send raw bytes through this tunnel from your browser, the same path any other
+              consumer takes.
+            </p>
+          </div>
+          <Suspense
+            fallback={
+              <div role="status" className="flex min-h-56 items-center justify-center gap-2 border">
+                <Spinner aria-hidden="true" />
+                <span className="sr-only">Loading terminal…</span>
+              </div>
+            }
+          >
+            <TunnelTerminal tunnel={tunnel} />
+          </Suspense>
+        </section>
+      )}
     </Page>
   );
 }
@@ -293,11 +298,13 @@ function ConfigCard({
   error,
   target,
   mode,
+  udp,
 }: {
   isLoading: boolean;
   error: Error | null;
   target: string | undefined;
   mode: string;
+  udp: boolean;
 }) {
   return (
     <Card className="flex flex-col gap-4 p-4">
@@ -309,8 +316,8 @@ function ConfigCard({
         </div>
       ) : error || target === undefined ? (
         <p className="text-muted-foreground text-sm">
-          The target is only shown to callers who may manage this tunnel. You can still
-          consume it below.
+          The target is only shown to callers who may manage this tunnel. You can still{" "}
+          {udp ? "reach it with mole export --udp." : "consume it below."}
         </p>
       ) : (
         <dl className="flex flex-col gap-3 text-sm">

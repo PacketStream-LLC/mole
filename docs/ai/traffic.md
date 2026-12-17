@@ -24,6 +24,10 @@ The query default is `combined`, so a caller that means billing must say `relaye
   resent report is counted once. A session the tower no longer knows, such as after a
   restart, is still counted for its tunnel, with no consumer.
 
+- **UDP tunnels:** a server counts the stream it relays, so the 2-byte length in front of
+  each datagram (`internal/transport/datagram.go`) is counted too. Peer-to-peer counts
+  only the datagrams, and one dropped for a full send queue counts as sent.
+
 ## Peer-to-peer
 
 - **Client:** the exporting end counts each peer-to-peer stream per session, keyed by

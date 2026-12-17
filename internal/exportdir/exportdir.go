@@ -1,4 +1,4 @@
-// Package exportdir maintains a directory of Unix domain sockets, one per tunnel an
+// Package exportdir maintains a directory of Unix domain sockets, one per TCP tunnel an
 // agent can reach. Sockets are named after the tunnel id, because a tunnel name is
 // unique only within one client and an agent can reach several.
 package exportdir
@@ -15,6 +15,7 @@ import (
 
 	"github.com/PacketStream-LLC/mole/internal/agent"
 	"github.com/PacketStream-LLC/mole/internal/logs"
+	"github.com/PacketStream-LLC/mole/internal/protocol"
 )
 
 // DefaultInterval is how often the directory is reconciled against the reachable set.
@@ -111,6 +112,10 @@ func (d *Dir) Reconcile(ctx context.Context) {
 	}
 	want := make(map[string]bool, len(tunnels))
 	for _, t := range tunnels {
+		// A socket here is a stream; a UDP tunnel is exported to a port, with `mole export --udp`.
+		if t.Protocol == protocol.ProtocolUDP {
+			continue
+		}
 		want[t.ID] = true
 	}
 

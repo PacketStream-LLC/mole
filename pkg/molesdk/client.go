@@ -29,6 +29,14 @@ const (
 	ModeRelayed Mode = Mode(protocol.ModeRelayed)
 )
 
+// Protocol is what a tunnel carries.
+type Protocol string
+
+const (
+	ProtocolTCP Protocol = Protocol(protocol.ProtocolTCP)
+	ProtocolUDP Protocol = Protocol(protocol.ProtocolUDP)
+)
+
 var ErrUnsupportedProtocol = towerclient.ErrUnsupportedProtocol
 
 type Options struct {
@@ -51,6 +59,7 @@ type Tunnel struct {
 	Name     string
 	ClientID string
 	Mode     Mode
+	Protocol Protocol
 }
 
 type Client struct {
@@ -114,6 +123,8 @@ func (c *Client) GetTunnel(ctx context.Context, tunnelID string) (Tunnel, error)
 	return tunnelFrom(info), nil
 }
 
+// Dial opens a tunnel. A UDP tunnel's connection behaves as a connected UDP socket: a
+// Write sends one datagram and a Read returns one.
 func (c *Client) Dial(ctx context.Context, tunnelID string) (net.Conn, error) {
 	return c.agent.Dial(ctx, tunnelID)
 }
@@ -128,6 +139,12 @@ func (c *Client) DialFrom(ctx context.Context, tunnelID string, src, dst netip.A
 
 func (c *Client) Export(ctx context.Context, tunnelID string, ln net.Listener) *Exporter {
 	return &Exporter{inner: c.agent.Export(ctx, tunnelID, ln)}
+}
+
+// ExportPacket forwards datagrams received on pc to a UDP tunnel, each sender as a flow
+// of its own, until the exporter is closed or ctx ends.
+func (c *Client) ExportPacket(ctx context.Context, tunnelID string, pc net.PacketConn) *PacketExporter {
+	return &PacketExporter{inner: c.agent.ExportPacket(ctx, tunnelID, pc)}
 }
 
 // Close disconnects. An ephemeral client also removes its own row, best effort: if
@@ -148,6 +165,12 @@ type Exporter struct {
 
 func (e *Exporter) Close() error { return e.inner.Close() }
 
+type PacketExporter struct {
+	inner *agent.PacketExporter
+}
+
+func (e *PacketExporter) Close() error { return e.inner.Close() }
+
 func tunnelFrom(info protocol.TunnelInfo) Tunnel {
-	return Tunnel{ID: info.ID, Name: info.Name, ClientID: info.ClientID, Mode: Mode(info.Mode)}
+	return Tunnel{ID: info.ID, Name: info.Name, ClientID: info.ClientID, Mode: Mode(info.Mode), Protocol: Protocol(info.Protocol)}
 }

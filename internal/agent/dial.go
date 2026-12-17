@@ -13,6 +13,8 @@ import (
 	"github.com/PacketStream-LLC/mole/internal/transport"
 )
 
+// Dial opens a tunnel. A UDP tunnel's connection is a *transport.DatagramConn, whose reads
+// and writes are one datagram each.
 func (a *Agent) Dial(ctx context.Context, tunnelID string) (net.Conn, error) {
 	return a.DialFrom(ctx, tunnelID, netip.AddrPort{}, netip.AddrPort{})
 }
@@ -130,18 +132,27 @@ func (a *Agent) connectVia(ctx context.Context, ep protocol.Endpoint, resp proto
 		SessionID: resp.SessionID, TunnelID: resp.TunnelID, Ticket: resp.Ticket,
 		SrcAddr: o.addr(o.src), DstAddr: o.addr(o.dst),
 	}
+	conn := stream
+	if resp.Protocol == protocol.ProtocolUDP {
+		dc := transport.NewDatagramConn(stream)
+		// A server relays only the stream, so the lossy channel is for a peer.
+		if resp.Mode == protocol.ModeDirect {
+			hello.DatagramFlow = dc.OpenFlow(sess)
+		}
+		conn = dc
+	}
 	if err := transport.WriteStreamHello(stream, hello); err != nil {
-		_ = stream.Close()
+		_ = conn.Close()
 		return nil, err
 	}
 	ack, err := transport.ReadStreamHelloAck(stream)
 	if err != nil {
-		_ = stream.Close()
+		_ = conn.Close()
 		return nil, err
 	}
 	if !ack.OK {
-		_ = stream.Close()
+		_ = conn.Close()
 		return nil, fmt.Errorf("stream rejected: %s", ack.Error)
 	}
-	return stream, nil
+	return conn, nil
 }

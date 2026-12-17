@@ -240,9 +240,14 @@ func (l *webrtcListener) answer(msg SignalMessage, offer webrtcSignal) error {
 		return err
 	}
 
-	// Only the caller creates the data channel.
+	// Only the caller creates the data channels.
 	ch := make(chan *webrtc.DataChannel, 1)
+	mux := newDatagramMux(pc)
 	pc.OnDataChannel(func(dc *webrtc.DataChannel) {
+		if dc.Label() == datagramChannel {
+			mux.accept(dc)
+			return
+		}
 		select {
 		case ch <- dc:
 		default:
@@ -262,6 +267,7 @@ func (l *webrtcListener) answer(msg SignalMessage, offer webrtcSignal) error {
 		return err
 	}
 
+	sess = &webrtcSession{Session: sess, datagrams: mux}
 	select {
 	case l.sessions <- sess:
 	case <-l.done:
@@ -334,7 +340,7 @@ func (t *webrtcTransport) Dial(ctx context.Context, cfg DialConfig) (Session, er
 		_ = pc.Close()
 		return nil, err
 	}
-	return sess, nil
+	return &webrtcSession{Session: sess, datagrams: newDatagramMux(pc)}, nil
 }
 
 var (

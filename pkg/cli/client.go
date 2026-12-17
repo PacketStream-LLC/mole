@@ -15,6 +15,7 @@ import (
 	"github.com/PacketStream-LLC/mole/internal/exportdir"
 	"github.com/PacketStream-LLC/mole/internal/logs"
 	"github.com/PacketStream-LLC/mole/internal/towerclient"
+	"github.com/PacketStream-LLC/mole/internal/transport"
 	"github.com/PacketStream-LLC/mole/pkg/config"
 	"github.com/PacketStream-LLC/mole/pkg/molesdk"
 	"github.com/spf13/cobra"
@@ -251,7 +252,7 @@ func newClientListCmd() *cobra.Command {
 			return nil
 		}
 		for _, t := range tunnels {
-			fmt.Printf("%s\t%s\t[%s]\t(client %s)\n", t.ID, t.Name, t.Mode, t.ClientID)
+			fmt.Printf("%s\t%s\t[%s]\t(client %s)\n", t.ID, t.Name, modeLabel(string(t.Mode), string(t.Protocol), false), t.ClientID)
 		}
 		return nil
 	}
@@ -260,20 +261,20 @@ func newClientListCmd() *cobra.Command {
 
 func newClientExportCmd() *cobra.Command {
 	var (
-		uds string
-		tcp string
+		uds, tcp, udp string
 	)
 	cmd := &cobra.Command{
 		Use:   "export <tunnel-id>",
-		Short: "Export a reachable tunnel to a local UDS or TCP listener",
+		Short: "Export a reachable tunnel to a local UDS, TCP or UDP listener",
 		Args:  cobra.ExactArgs(1),
 	}
 	resolve := clientFlags(cmd)
 	cmd.Flags().StringVar(&uds, "uds", "", "export to a Unix domain socket at this path")
 	cmd.Flags().StringVar(&tcp, "tcp", "", "export to a TCP listener at this address (e.g. 127.0.0.1:15432)")
+	cmd.Flags().StringVar(&udp, "udp", "", "export a UDP tunnel to a UDP port at this address (e.g. 127.0.0.1:15353)")
 	cmd.RunE = func(cmd *cobra.Command, args []string) error {
-		if (uds == "") == (tcp == "") {
-			return fmt.Errorf("exactly one of --uds or --tcp must be set")
+		if err := oneListener(uds, tcp, udp); err != nil {
+			return err
 		}
 		cfg, err := resolve()
 		if err != nil {
@@ -289,15 +290,10 @@ func newClientExportCmd() *cobra.Command {
 		}
 		defer c.Close()
 
-		ln, desc, err := openExportListener(uds, tcp)
+		exp, err := startExport(ctx, c, args[0], uds, tcp, udp)
 		if err != nil {
 			return err
 		}
-		defer ln.Close()
-
-		tunnelID := args[0]
-		fmt.Printf("exporting tunnel %s on %s\n", tunnelID, desc)
-		exp := c.Export(ctx, tunnelID, ln)
 		defer exp.Close()
 
 		// The export outlives the tower connection: a tower restarting for a deploy
@@ -351,6 +347,10 @@ func newClientConnectCmd() *cobra.Command {
 			return err
 		}
 		defer conn.Close()
+		// A pipe does not say where one datagram ends.
+		if _, udp := conn.(*transport.DatagramConn); udp {
+			return errors.New("this is a UDP tunnel: reach it with `mole export --udp`")
+		}
 
 		pipe(ctx, conn, os.Stdin, os.Stdout)
 		return nil
@@ -378,6 +378,46 @@ func pipe(ctx context.Context, conn net.Conn, in io.Reader, out io.Writer) {
 	case <-done:
 	case <-ctx.Done():
 	}
+}
+
+// oneListener checks the values, not that a flag was given: an empty address, such as an
+// unset variable, would listen on every interface.
+func oneListener(addrs ...string) error {
+	given := 0
+	for _, a := range addrs {
+		if a != "" {
+			given++
+		}
+	}
+	if given != 1 {
+		return errors.New("exactly one of --uds, --tcp or --udp must be set")
+	}
+	return nil
+}
+
+// startExport serves a tunnel on the one listener named, which has to be of its kind.
+func startExport(ctx context.Context, c *molesdk.Client, tunnelID, uds, tcp, udp string) (io.Closer, error) {
+	// A tower that cannot say is not a reason to fail: the first connection will.
+	if t, err := c.GetTunnel(ctx, tunnelID); err == nil && (t.Protocol == molesdk.ProtocolUDP) != (udp != "") {
+		if udp != "" {
+			return nil, fmt.Errorf("%s is a TCP tunnel: export it with --tcp or --uds", t.Name)
+		}
+		return nil, fmt.Errorf("%s is a UDP tunnel: export it with --udp", t.Name)
+	}
+	if udp != "" {
+		pc, err := net.ListenPacket("udp", udp)
+		if err != nil {
+			return nil, err
+		}
+		fmt.Printf("exporting tunnel %s on udp:%s\n", tunnelID, pc.LocalAddr())
+		return c.ExportPacket(ctx, tunnelID, pc), nil
+	}
+	ln, desc, err := openExportListener(uds, tcp)
+	if err != nil {
+		return nil, err
+	}
+	fmt.Printf("exporting tunnel %s on %s\n", tunnelID, desc)
+	return c.Export(ctx, tunnelID, ln), nil
 }
 
 func openExportListener(uds, tcp string) (net.Listener, string, error) {

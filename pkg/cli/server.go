@@ -228,20 +228,20 @@ func connectServer(ctx context.Context, cfg config.ServerConfig) (*molesdk.Clien
 
 func newServerExportCmd() *cobra.Command {
 	var (
-		uds string
-		tcp string
+		uds, tcp, udp string
 	)
 	cmd := &cobra.Command{
 		Use:   "export <tunnel-id>",
-		Short: "Export any reachable tunnel to a local UDS or TCP listener",
+		Short: "Export any reachable tunnel to a local UDS, TCP or UDP listener",
 		Args:  cobra.ExactArgs(1),
 	}
 	resolve := serverFlags(cmd)
 	cmd.Flags().StringVar(&uds, "uds", "", "export to a Unix domain socket at this path")
 	cmd.Flags().StringVar(&tcp, "tcp", "", "export to a TCP listener at this address (e.g. 127.0.0.1:15432)")
+	cmd.Flags().StringVar(&udp, "udp", "", "export a UDP tunnel to a UDP port at this address (e.g. 127.0.0.1:15353)")
 	cmd.RunE = func(cmd *cobra.Command, args []string) error {
-		if (uds == "") == (tcp == "") {
-			return fmt.Errorf("exactly one of --uds or --tcp must be set")
+		if err := oneListener(uds, tcp, udp); err != nil {
+			return err
 		}
 		cfg, err := resolve()
 		if err != nil {
@@ -257,15 +257,10 @@ func newServerExportCmd() *cobra.Command {
 		}
 		defer c.Close()
 
-		ln, desc, err := openExportListener(uds, tcp)
+		exp, err := startExport(ctx, c, args[0], uds, tcp, udp)
 		if err != nil {
 			return err
 		}
-		defer ln.Close()
-
-		tunnelID := args[0]
-		fmt.Printf("exporting tunnel %s on %s\n", tunnelID, desc)
-		exp := c.Export(ctx, tunnelID, ln)
 		defer exp.Close()
 
 		<-ctx.Done()
@@ -303,7 +298,7 @@ func newServerListCmd() *cobra.Command {
 			return nil
 		}
 		for _, t := range tunnels {
-			fmt.Printf("%s\t%s\t[%s]\t(client %s)\n", t.ID, t.Name, t.Mode, t.ClientID)
+			fmt.Printf("%s\t%s\t[%s]\t(client %s)\n", t.ID, t.Name, modeLabel(string(t.Mode), string(t.Protocol), false), t.ClientID)
 		}
 		return nil
 	}

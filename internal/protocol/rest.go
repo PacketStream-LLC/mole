@@ -81,10 +81,21 @@ type TunnelInfo struct {
 	Name     string     `json:"name"`
 	ClientID string     `json:"client_id"`
 	Mode     TunnelMode `json:"mode"`
+	// Protocol is "udp" for a tunnel that carries datagrams. Empty is TCP.
+	Protocol TunnelProtocol `json:"protocol,omitempty"`
 	// DirectOnly means a "direct" tunnel that is refused rather than relayed when
 	// peer-to-peer cannot be negotiated.
 	DirectOnly bool `json:"direct_only,omitempty"`
 }
+
+// TunnelProtocol is what a tunnel carries: a byte stream (TCP) or datagrams (UDP). TCP
+// is stored and sent as empty, which is also what agents from before UDP say.
+type TunnelProtocol = string
+
+const (
+	ProtocolTCP TunnelProtocol = ""
+	ProtocolUDP TunnelProtocol = "udp"
+)
 
 // TunnelAssignment is a tunnel as told to the client that serves it, so it
 // carries the Target. Consumers get TunnelInfo instead.
@@ -94,6 +105,8 @@ type TunnelAssignment struct {
 	// Target is the client-local address to dial.
 	Target string     `json:"target"`
 	Mode   TunnelMode `json:"mode"`
+	// Protocol is "udp" when the target takes datagrams. Empty is TCP.
+	Protocol TunnelProtocol `json:"protocol,omitempty"`
 	// ProxyProtocol is the PROXY protocol version the client sends the target ahead
 	// of a session's bytes. Empty sends none.
 	ProxyProtocol ProxyProtocolVersion `json:"proxy_protocol,omitempty"`
@@ -122,8 +135,10 @@ type CreateTunnelRequest struct {
 	Target string `json:"target" required:"true"`
 	// Mode defaults to "direct" when empty (towers before v0.3.0 defaulted to "relayed").
 	Mode TunnelMode `json:"mode,omitempty"`
+	// Protocol is "tcp" (the default) or "udp". It is fixed once the tunnel exists.
+	Protocol TunnelProtocol `json:"protocol,omitempty" enum:",tcp,udp"`
 	// ProxyProtocol is "v1" or "v2" to send the target a PROXY protocol header with
-	// the end user's address. The target must expect one if set.
+	// the end user's address. The target must expect one if set. Not for "udp".
 	ProxyProtocol ProxyProtocolVersion `json:"proxy_protocol,omitempty" enum:",v1,v2"`
 	// DirectOnly refuses a session rather than falling back to relayed when peer-to-peer
 	// cannot be negotiated. Only a "direct" tunnel takes it.
@@ -150,6 +165,7 @@ type TunnelDetail struct {
 	ClientID      string               `json:"client_id"`
 	Target        string               `json:"target"`
 	Mode          TunnelMode           `json:"mode"`
+	Protocol      TunnelProtocol       `json:"protocol,omitempty"`
 	ProxyProtocol ProxyProtocolVersion `json:"proxy_protocol,omitempty"`
 	DirectOnly    bool                 `json:"direct_only,omitempty"`
 }
@@ -175,7 +191,9 @@ type ClientInfo struct {
 	Renamed      bool   `json:"renamed,omitempty"`
 	OwnerID      string `json:"owner_id,omitempty"`
 	Connected    bool   `json:"connected"`
-	TunnelCount  int    `json:"tunnel_count"`
+	// Datagrams says a connected client's version can serve "udp" tunnels.
+	Datagrams   bool `json:"datagrams,omitempty"`
+	TunnelCount int  `json:"tunnel_count"`
 	// ServerID is the server this client holds its exporting session to. Empty when
 	// not attached.
 	ServerID string `json:"server_id,omitempty"`

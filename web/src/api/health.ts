@@ -5,9 +5,9 @@ import type { ClientInfo, ServerInfo, TunnelInfo } from "./types";
 /** A tunnel in relayed mode needs a mesh server to carry its bytes; a direct one does not. */
 export const RELAYED = "relayed";
 
-/** modeLabel is a tunnel's mode as shown, marking a direct tunnel that refuses the relayed fallback. */
-export function modeLabel(tunnel: { mode: string; direct_only?: boolean }): string {
-  return tunnel.direct_only ? `${tunnel.mode}, no relay` : tunnel.mode;
+/** modeLabel is a tunnel's mode as shown, marking a UDP tunnel and a direct one that refuses the relayed fallback. */
+export function modeLabel(tunnel: { mode: string; protocol?: string; direct_only?: boolean }): string {
+  return [tunnel.protocol, tunnel.mode, tunnel.direct_only && "no relay"].filter(Boolean).join(", ");
 }
 
 /**
@@ -69,6 +69,16 @@ export function resolveTunnel(
       client,
       reach: "unreachable",
       reason: `Its client ${displayName(client)} is offline.`,
+      blockedAt: "client",
+    };
+  }
+
+  if (tunnel.protocol === "udp" && !client.datagrams) {
+    return {
+      tunnel,
+      client,
+      reach: "unreachable",
+      reason: `Its client ${displayName(client)} runs a version of mole without UDP tunnels. Update it there.`,
       blockedAt: "client",
     };
   }

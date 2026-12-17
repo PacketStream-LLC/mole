@@ -28,6 +28,23 @@ func checkProxyProtocol(v protocol.ProxyProtocolVersion) error {
 	return huma.Error400BadRequest("proxy_protocol must be \"v1\", \"v2\" or empty")
 }
 
+// resolveProtocol validates a tunnel's protocol; TCP is kept as empty.
+func resolveProtocol(requested protocol.TunnelProtocol) (protocol.TunnelProtocol, error) {
+	switch requested {
+	case protocol.ProtocolTCP, "tcp":
+		return protocol.ProtocolTCP, nil
+	case protocol.ProtocolUDP:
+		return protocol.ProtocolUDP, nil
+	}
+	return "", huma.Error400BadRequest("protocol must be \"tcp\" or \"udp\"")
+}
+
+// errProxyProtocolNeedsTCP refuses a PROXY protocol header on datagrams: it opens a
+// connection, and there is none.
+func errProxyProtocolNeedsTCP() error {
+	return huma.Error400BadRequest("proxy_protocol is for TCP tunnels only")
+}
+
 // errDirectOnlyNeedsDirect refuses direct_only on a tunnel that has no peer-to-peer path.
 func errDirectOnlyNeedsDirect() error {
 	return huma.Error400BadRequest("direct_only needs mode \"direct\": a relayed tunnel " +
@@ -193,6 +210,13 @@ func (s *Server) handleCreateTunnel(ctx context.Context, in *createTunnelInput) 
 	if err := checkProxyProtocol(in.Body.ProxyProtocol); err != nil {
 		return nil, err
 	}
+	proto, err := resolveProtocol(in.Body.Protocol)
+	if err != nil {
+		return nil, err
+	}
+	if proto == protocol.ProtocolUDP && in.Body.ProxyProtocol != protocol.ProxyProtocolNone {
+		return nil, errProxyProtocolNeedsTCP()
+	}
 	if in.Body.DirectOnly && mode != protocol.ModeDirect {
 		return nil, errDirectOnlyNeedsDirect()
 	}
@@ -220,6 +244,7 @@ func (s *Server) handleCreateTunnel(ctx context.Context, in *createTunnelInput) 
 		Name:     name,
 		Target:   in.Body.Target,
 		Mode:     mode,
+		Protocol: proto,
 
 		ProxyProtocol: in.Body.ProxyProtocol,
 		DirectOnly:    in.Body.DirectOnly,
@@ -326,6 +351,9 @@ func (s *Server) handleUpdateTunnel(ctx context.Context, in *updateTunnelInput) 
 		if err := checkProxyProtocol(*in.Body.ProxyProtocol); err != nil {
 			return nil, err
 		}
+		if tun.Protocol == protocol.ProtocolUDP && *in.Body.ProxyProtocol != protocol.ProxyProtocolNone {
+			return nil, errProxyProtocolNeedsTCP()
+		}
 		updates["proxy_protocol"] = *in.Body.ProxyProtocol
 	}
 	if len(updates) == 0 {
@@ -378,7 +406,7 @@ func (s *Server) assignmentFor(ctx context.Context, db *gorm.DB, clientID string
 	out := make([]protocol.TunnelAssignment, 0, len(tunnels))
 	for _, t := range tunnels {
 		out = append(out, protocol.TunnelAssignment{
-			ID: t.ID, Name: t.Name, Target: t.Target, Mode: t.Mode, ProxyProtocol: t.ProxyProtocol,
+			ID: t.ID, Name: t.Name, Target: t.Target, Mode: t.Mode, Protocol: t.Protocol, ProxyProtocol: t.ProxyProtocol,
 		})
 	}
 	return out, nil
@@ -387,6 +415,6 @@ func (s *Server) assignmentFor(ctx context.Context, db *gorm.DB, clientID string
 func tunnelDetail(t model.Tunnel) protocol.TunnelDetail {
 	return protocol.TunnelDetail{
 		ID: t.ID, Name: t.Name, ClientID: t.ClientID, Target: t.Target, Mode: t.Mode,
-		ProxyProtocol: t.ProxyProtocol, DirectOnly: t.DirectOnly,
+		Protocol: t.Protocol, ProxyProtocol: t.ProxyProtocol, DirectOnly: t.DirectOnly,
 	}
 }

@@ -428,6 +428,7 @@ export interface components {
             readonly $schema?: string;
             connected: boolean;
             created_at: string;
+            datagrams?: boolean;
             ephemeral?: boolean;
             expires_at?: string;
             id: string;
@@ -473,6 +474,8 @@ export interface components {
             direct_only?: boolean;
             mode?: string;
             name: string;
+            /** @enum {string} */
+            protocol?: "" | "tcp" | "udp";
             /** @enum {string} */
             proxy_protocol?: "" | "v1" | "v2";
             target: string;
@@ -813,6 +816,7 @@ export interface components {
             id: string;
             mode: string;
             name: string;
+            protocol?: string;
             proxy_protocol?: string;
             target: string;
         };
@@ -828,6 +832,7 @@ export interface components {
             id: string;
             mode: string;
             name: string;
+            protocol?: string;
             proxy_protocol?: string;
             target: string;
         };
@@ -843,6 +848,7 @@ export interface components {
             id: string;
             mode: string;
             name: string;
+            protocol?: string;
         };
         TunnelOwnership: {
             /**

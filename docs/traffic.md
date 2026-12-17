@@ -19,7 +19,7 @@ carried; it has no server, addresses or denials.
 | `consumer_id`, `consumer_owner_id` | who consumed it, from the tower's own record |
 | `src_ip`, `src_port` | where the consumer connected from |
 | `dst_ip`, `dst_port` | the server address the consumer reached |
-| `protocol` | `tcp`, or `udp` for WebRTC |
+| `protocol` | what the session was carried over: `tcp`, or `udp` for WebRTC. Not the tunnel's own protocol |
 | `bytes_up`, `bytes_down`, `streams_opened`, `streams_closed` | what was carried |
 | `streams_denied`, `deny_reason` | streams the server refused, and why |
 

@@ -29,6 +29,7 @@ type tunnelRow struct {
 	Target     string `json:"target"`
 	Mode       string `json:"mode"`
 	DirectOnly bool   `json:"direct_only"`
+	Protocol   string `json:"protocol"`
 }
 
 type tunnelList struct {
@@ -138,6 +139,9 @@ func tunnelLine(t tunnelRow) string {
 	mode := t.Mode
 	if t.DirectOnly {
 		mode += " only"
+	}
+	if t.Protocol != "" {
+		mode = strings.ToUpper(t.Protocol) + " " + mode
 	}
 	return t.Name + " → " + cmpOr(t.Target, "?") + " · " + mode
 }

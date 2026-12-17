@@ -243,11 +243,11 @@ func (c *Client) serveSession(ctx context.Context, sess transport.Session, relay
 		if err != nil {
 			return err
 		}
-		go c.serveStream(stream, relayed)
+		go c.serveStream(sess, stream, relayed)
 	}
 }
 
-func (c *Client) serveStream(stream net.Conn, relayed bool) {
+func (c *Client) serveStream(sess transport.Session, stream net.Conn, relayed bool) {
 	defer stream.Close()
 
 	hello, err := transport.ReadStreamHello(stream)
@@ -259,7 +259,11 @@ func (c *Client) serveStream(stream net.Conn, relayed bool) {
 		_ = transport.WriteStreamHelloAck(stream, protocol.StreamHelloAck{OK: false, Error: "invalid ticket"})
 		return
 	}
-	local, err := dialLocal(target)
+	network := "tcp"
+	if c.isUDP(hello.TunnelID) {
+		network = "udp"
+	}
+	local, err := dialLocal(network, target)
 	if err != nil {
 		_ = transport.WriteStreamHelloAck(stream, protocol.StreamHelloAck{OK: false, Error: "dial local failed"})
 		return
@@ -268,7 +272,7 @@ func (c *Client) serveStream(stream net.Conn, relayed bool) {
 
 	// The header is written before the consumer is told the stream is open, so a failure
 	// here is a refusal.
-	if version := c.proxyProtocolFor(hello.TunnelID); version != protocol.ProxyProtocolNone {
+	if version := c.proxyProtocolFor(hello.TunnelID); network == "tcp" && version != protocol.ProxyProtocolNone {
 		src, dst := streamOrigin(stream, hello, relayed, !relayed && c.ticketTrustsOrigin(hello.Ticket))
 		if err := sendProxyHeader(local, version, src, dst); err != nil {
 			_ = transport.WriteStreamHelloAck(stream, protocol.StreamHelloAck{OK: false, Error: "send PROXY protocol header failed"})
@@ -276,22 +280,30 @@ func (c *Client) serveStream(stream net.Conn, relayed bool) {
 		}
 	}
 
+	// The flow is joined before the consumer is told it may send on it.
+	served := stream
+	if network == "udp" {
+		dc := transport.NewDatagramConn(stream)
+		dc.JoinFlow(sess, hello.DatagramFlow)
+		defer dc.Close()
+		served = dc
+	}
 	if err := transport.WriteStreamHelloAck(stream, protocol.StreamHelloAck{OK: true}); err != nil {
 		return
 	}
 	st := &c.direct
-	var sess *p2pSession
+	var reported *p2pSession
 	if relayed {
 		st = &c.relayed
 	} else if c.p2pTraffic != nil {
 		// The session is the one the tower brokered, not whatever the consumer's hello says.
-		sess = c.p2pTraffic.begin(c.ticketSession(hello.Ticket), hello.TunnelID)
-		defer c.p2pTraffic.end(sess)
+		reported = c.p2pTraffic.begin(c.ticketSession(hello.Ticket), hello.TunnelID)
+		defer c.p2pTraffic.end(reported)
 	}
 	st.streams.Add(1)
 	st.open.Add(1)
 	defer st.open.Add(-1)
-	pipe(stream, local, st, sess)
+	pipe(served, local, st, reported)
 }
 
 // pathCounters counts the streams served over one path, as they flow.
@@ -347,16 +359,20 @@ func pipe(stream, local net.Conn, st *pathCounters, sess *p2pSession) {
 	if sess != nil {
 		sessUp, sessDown = &sess.up, &sess.down
 	}
+	copyAll := func(dst io.Writer, src io.Reader) { _, _ = io.Copy(dst, src) }
+	if _, udp := stream.(*transport.DatagramConn); udp {
+		copyAll = transport.CopyDatagrams
+	}
 	var wg sync.WaitGroup
 	wg.Add(2)
 	go func() {
 		defer wg.Done()
-		_, _ = io.Copy(countingWriter{stream, &st.down, sessDown}, local)
+		copyAll(countingWriter{stream, &st.down, sessDown}, local)
 		_ = stream.SetDeadline(time.Now())
 	}()
 	go func() {
 		defer wg.Done()
-		_, _ = io.Copy(countingWriter{local, &st.up, sessUp}, stream)
+		copyAll(countingWriter{local, &st.up, sessUp}, stream)
 		_ = local.SetDeadline(time.Now())
 	}()
 	wg.Wait()

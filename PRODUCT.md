@@ -64,7 +64,7 @@ A Server:
 
 ## Tunnels
 
-A Tunnel has a mode:
+A Tunnel carries TCP or UDP, chosen when it is created, and has a mode:
 
 - **`direct`** (the default): the peers connect directly and the Tunnel is exported over P2P.
   It falls back to `relayed` when P2P cannot be set up, unless the Tunnel is

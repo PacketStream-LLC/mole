@@ -163,6 +163,7 @@ export function useCreateTunnel() {
       name: string;
       target: string;
       mode?: string;
+      protocol?: "tcp" | "udp";
       direct_only?: boolean;
     }) => unwrap(await api.POST("/v1/tunnels", { body })),
     onSuccess: async () => {

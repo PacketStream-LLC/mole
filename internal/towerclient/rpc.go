@@ -105,6 +105,7 @@ func DialRPC(ctx context.Context, baseURL string, role protocol.Role, id string,
 		Endpoints:       hello.Endpoints,
 		Transports:      hello.Transports,
 		PeerToPeer:      hello.PeerToPeer,
+		Datagrams:       true,
 	})
 	if err != nil {
 		_ = r.Close()

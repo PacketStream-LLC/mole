@@ -113,3 +113,47 @@ func TestDirectOnlyTunnelIsNotRelayed(t *testing.T) {
 		t.Fatalf("force_relay still offered the exporter a session: %+v", envs)
 	}
 }
+
+// An agent from before UDP tunnels would treat one as TCP, so a session needs both ends to
+// know them.
+func TestUDPTunnelIsRefusedToAgentsFromBeforeIt(t *testing.T) {
+	s, _ := newTrafficTestTower(t)
+	if err := s.db.Create(&model.Tunnel{ID: "dns", ClientID: "exporter", Name: "dns", Mode: protocol.ModeDirect, Protocol: protocol.ProtocolUDP}).Error; err != nil {
+		t.Fatal(err)
+	}
+	consumer, wire := newTestConn("consumer", protocol.RoleClient)
+	consumer.admin = true
+	exporter, exporterWire := newTestConn("exporter", protocol.RoleClient)
+	exporter.peerToPeer = true
+	s.hub.add(exporter)
+
+	refusal := func() string {
+		t.Helper()
+		wire.messages = nil
+		payload, _ := json.Marshal(protocol.BrokerRequestPayload{TunnelID: "dns", ForceRelay: true})
+		s.handleBrokerRequest(context.Background(), consumer, protocol.Envelope{Type: protocol.MsgBrokerRequest, ID: "1", Payload: payload})
+		envs := wire.envelopes(t)
+		if len(envs) != 1 || envs[0].Type != protocol.MsgError {
+			t.Fatalf("got %+v, want one error", envs)
+		}
+		var e protocol.ErrorPayload
+		if err := json.Unmarshal(envs[0].Payload, &e); err != nil {
+			t.Fatal(err)
+		}
+		return e.Message
+	}
+	if got := refusal(); !strings.Contains(got, "cannot open one") {
+		t.Fatalf("an old consumer: %q", got)
+	}
+	consumer.datagrams = true
+	if got := refusal(); !strings.Contains(got, "client serving it") {
+		t.Fatalf("an old exporter: %q", got)
+	}
+	exporter.datagrams = true
+	if got := refusal(); !strings.HasPrefix(got, "no server available") {
+		t.Fatalf("both know UDP: %q", got)
+	}
+	if envs := exporterWire.envelopes(t); len(envs) != 0 {
+		t.Fatalf("a refused session was offered: %+v", envs)
+	}
+}

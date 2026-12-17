@@ -199,6 +199,7 @@ func (s *Server) clientInfo(ctx context.Context, c model.Client, global bool) pr
 	}
 	if connected {
 		info.ServerID = conn.serverAttachment()
+		info.Datagrams = conn.datagrams
 	}
 	// The owner is disclosed only to callers who can see across owners.
 	if global {

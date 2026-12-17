@@ -8,6 +8,7 @@ import (
 	"sync"
 
 	"github.com/PacketStream-LLC/mole/internal/logs"
+	"github.com/PacketStream-LLC/mole/internal/transport"
 )
 
 // Exporter serves a local listener (TCP or UDS) and forwards every accepted connection
@@ -58,6 +59,11 @@ func (e *Exporter) handle(ctx context.Context, local net.Conn) {
 		return
 	}
 	defer remote.Close()
+	if _, udp := remote.(*transport.DatagramConn); udp {
+		logs.Errorf("tunnel %s: it is a UDP tunnel, which a TCP port or a socket cannot carry; closing the connection from %s",
+			e.tunnelID, local.RemoteAddr())
+		return
+	}
 	logs.Debugf("tunnel %s: carrying bytes", e.tunnelID)
 
 	var wg sync.WaitGroup

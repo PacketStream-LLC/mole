@@ -43,6 +43,8 @@ export interface TunnelValues {
   name: string;
   target: string;
   mode: string;
+  /** protocol is absent for TCP, which towers from before UDP expect. */
+  protocol?: "tcp" | "udp";
   direct_only: boolean;
 }
 
@@ -218,6 +220,7 @@ function TunnelFields({
   const [name, setName] = useState(initial?.name ?? "");
   const [target, setTarget] = useState(initial?.target ?? "");
   const [mode, setMode] = useState(initial?.mode ?? "direct");
+  const [protocol, setProtocol] = useState(initial?.protocol ?? "tcp");
   const [directOnly, setDirectOnly] = useState(initial?.direct_only ?? false);
 
   const canSubmit = clientID !== "" && name.trim() !== "" && target.trim() !== "" && !busy;
@@ -232,6 +235,7 @@ function TunnelFields({
           name: name.trim(),
           target: target.trim(),
           mode,
+          protocol: protocol === "udp" ? "udp" : undefined,
           // A relayed tunnel has no peer-to-peer path to insist on, and the tower rejects the pair.
           direct_only: mode === "direct" && directOnly,
         });
@@ -303,6 +307,29 @@ function TunnelFields({
           />
           <FieldDescription>
             The address on the client's own machine. Never shown to consumers.
+          </FieldDescription>
+        </Field>
+
+        <Field>
+          <FieldTitle id="tunnel-protocol">Protocol</FieldTitle>
+          <ToggleGroup
+            type="single"
+            value={protocol}
+            onValueChange={(next) => {
+              if (next) setProtocol(next as "tcp" | "udp");
+            }}
+            variant="outline"
+            aria-labelledby="tunnel-protocol"
+            className="w-full *:flex-1"
+            disabled={editing}
+          >
+            <ToggleGroupItem value="tcp">TCP</ToggleGroupItem>
+            <ToggleGroupItem value="udp">UDP</ToggleGroupItem>
+          </ToggleGroup>
+          <FieldDescription>
+            {editing
+              ? "Fixed: add another tunnel for the other protocol."
+              : "What the target speaks. It cannot be changed later."}
           </FieldDescription>
         </Field>
 

@@ -45,14 +45,18 @@ type tunnelJSON struct {
 	ClientConnected *bool                         `json:"client_connected,omitempty"`
 	Target          string                        `json:"target,omitempty"`
 	Mode            protocol.TunnelMode           `json:"mode"`
+	Protocol        protocol.TunnelProtocol       `json:"protocol,omitempty"`
 	ProxyProtocol   protocol.ProxyProtocolVersion `json:"proxy_protocol,omitempty"`
 	DirectOnly      bool                          `json:"direct_only,omitempty"`
 }
 
-// modeLabel is a tunnel's mode as the human-readable output shows it.
-func modeLabel(mode protocol.TunnelMode, directOnly bool) string {
+// modeLabel is a tunnel's mode as the human-readable output shows it. A UDP tunnel says so.
+func modeLabel(mode protocol.TunnelMode, proto protocol.TunnelProtocol, directOnly bool) string {
+	if proto != protocol.ProtocolTCP {
+		mode = proto + ", " + mode
+	}
 	if directOnly {
-		return mode + ", no relay"
+		mode += ", no relay"
 	}
 	return mode
 }
@@ -94,7 +98,7 @@ func writeTunnelsJSON(ctx context.Context, out io.Writer, rest *towerclient.REST
 		if want != "" && t.ClientID != want {
 			continue
 		}
-		row := tunnelJSON{ID: t.ID, Name: t.Name, ClientID: t.ClientID, ClientName: names[t.ClientID], ClientConnected: connected[t.ClientID], Mode: t.Mode, DirectOnly: t.DirectOnly}
+		row := tunnelJSON{ID: t.ID, Name: t.Name, ClientID: t.ClientID, ClientName: names[t.ClientID], ClientConnected: connected[t.ClientID], Mode: t.Mode, Protocol: t.Protocol, DirectOnly: t.DirectOnly}
 		if mine {
 			// A tunnel the caller reaches but may not manage keeps its target to itself; a tower that fails is an error.
 			d, err := rest.GetTunnelConfig(ctx, t.ID)
@@ -159,6 +163,7 @@ func newTunnelAddCmd() *cobra.Command {
 	var (
 		name          string
 		mode          string
+		proto         string
 		clientID      string
 		proxyProtocol string
 		directOnly    bool
@@ -174,7 +179,8 @@ func newTunnelAddCmd() *cobra.Command {
 		Args: cobra.ExactArgs(1),
 	}
 	resolve := clientFlags(cmd)
-	cmd.Flags().StringVar(&name, "name", "", "tunnel name (defaults to the target's port)")
+	cmd.Flags().StringVar(&name, "name", "", "tunnel name (defaults to the target's port, with \"-udp\" after it for a UDP tunnel)")
+	cmd.Flags().StringVar(&proto, "protocol", "", "what the target speaks: \"tcp\" (default) or \"udp\"; it cannot be changed later")
 	cmd.Flags().StringVar(&mode, "mode", "", "\"direct\" for peer-to-peer with a relayed fallback (default), or \"relayed\"")
 	cmd.Flags().StringVar(&clientID, "client", "", "client to define it on (defaults to this one)")
 	cmd.Flags().StringVar(&proxyProtocol, "proxy-protocol", "",
@@ -197,6 +203,10 @@ func newTunnelAddCmd() *cobra.Command {
 		target := normalizeTarget(args[0])
 		if name == "" {
 			name = defaultTunnelName(target)
+			// So a service on one port over both can have both added without a name.
+			if proto == protocol.ProtocolUDP {
+				name += "-udp"
+			}
 		}
 
 		tun, err := rest.CreateTunnel(ctx, protocol.CreateTunnelRequest{
@@ -204,6 +214,7 @@ func newTunnelAddCmd() *cobra.Command {
 			Name:     name,
 			Target:   target,
 			Mode:     mode,
+			Protocol: proto,
 
 			ProxyProtocol: proxyProtocol,
 			DirectOnly:    directOnly,
@@ -215,7 +226,7 @@ func newTunnelAddCmd() *cobra.Command {
 		if asJSON {
 			return json.NewEncoder(out).Encode(tun)
 		}
-		fmt.Fprintf(out, "added tunnel %s (%s -> %s, %s)\n", tun.ID, tun.Name, tun.Target, modeLabel(tun.Mode, tun.DirectOnly))
+		fmt.Fprintf(out, "added tunnel %s (%s -> %s, %s)\n", tun.ID, tun.Name, tun.Target, modeLabel(tun.Mode, tun.Protocol, tun.DirectOnly))
 		fmt.Fprintln(cmd.ErrOrStderr(),
 			"A running client picks this up immediately; otherwise it is served when one starts.")
 		return nil
@@ -293,7 +304,7 @@ func newTunnelEditCmd() *cobra.Command {
 		if asJSON {
 			return json.NewEncoder(out).Encode(tun)
 		}
-		fmt.Fprintf(out, "changed tunnel %s (%s -> %s, %s)\n", tun.ID, tun.Name, tun.Target, modeLabel(tun.Mode, tun.DirectOnly))
+		fmt.Fprintf(out, "changed tunnel %s (%s -> %s, %s)\n", tun.ID, tun.Name, tun.Target, modeLabel(tun.Mode, tun.Protocol, tun.DirectOnly))
 		return nil
 	}
 	return cmd
@@ -377,7 +388,7 @@ func newTunnelListCmd() *cobra.Command {
 			}
 			// No target column: the tower does not disclose where a tunnel points in
 			// the consumer's view.
-			fmt.Fprintf(out, "%s\t%s\t[%s]\n", t.ID, t.Name, modeLabel(t.Mode, t.DirectOnly))
+			fmt.Fprintf(out, "%s\t%s\t[%s]\n", t.ID, t.Name, modeLabel(t.Mode, t.Protocol, t.DirectOnly))
 			shown++
 		}
 		if shown == 0 {

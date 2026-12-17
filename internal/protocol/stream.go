@@ -53,6 +53,11 @@ type StreamHello struct {
 	// no address (WebRTC before ICE settles).
 	SrcAddr string `json:"src_addr,omitempty"`
 	DstAddr string `json:"dst_addr,omitempty"`
+
+	// DatagramFlow, on a peer-to-peer stream of a "udp" tunnel, is the number that tags
+	// this stream's datagrams on the connection's lossy channel. Zero keeps them all on
+	// the stream.
+	DatagramFlow uint32 `json:"datagram_flow,omitempty"`
 }
 
 // StreamHelloAck is the serving side's answer to a stream or an attach.

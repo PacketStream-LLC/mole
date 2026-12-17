@@ -41,6 +41,8 @@ type rpcConn struct {
 	// peerToPeer means the agent answers WebRTC offers, so a direct session may be
 	// brokered to it.
 	peerToPeer bool
+	// datagrams means the agent can serve and consume "udp" tunnels.
+	datagrams bool
 
 	// connID tells an agent's current socket from one it had before reconnecting.
 	connID string
