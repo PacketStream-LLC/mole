@@ -39,6 +39,9 @@ const (
 
 var ErrUnsupportedProtocol = towerclient.ErrUnsupportedProtocol
 
+// ErrNotUDP is DialPacketFrom's answer for a tunnel that carries TCP.
+var ErrNotUDP = agent.ErrNotUDP
+
 type Options struct {
 	TowerURL  string
 	Token     string
@@ -135,6 +138,13 @@ func (c *Client) Dial(ctx context.Context, tunnelID string) (net.Conn, error) {
 // client with an administrative credential.
 func (c *Client) DialFrom(ctx context.Context, tunnelID string, src, dst netip.AddrPort) (net.Conn, error) {
 	return c.agent.DialFrom(ctx, tunnelID, src, dst)
+}
+
+// DialPacketFrom is DialFrom for a front proxy that takes UDP: it carries one sender's
+// datagrams, and fails with ErrNotUDP rather than send them down a TCP tunnel as bytes. A
+// UDP tunnel has no PROXY protocol header, so src reaches mole's statistics only.
+func (c *Client) DialPacketFrom(ctx context.Context, tunnelID string, src, dst netip.AddrPort) (net.Conn, error) {
+	return c.agent.DialPacketFrom(ctx, tunnelID, src, dst)
 }
 
 func (c *Client) Export(ctx context.Context, tunnelID string, ln net.Listener) *Exporter {

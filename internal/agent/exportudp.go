@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net"
+	"net/netip"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -115,13 +116,7 @@ func (e *PacketExporter) flow(ctx context.Context, addr net.Addr) *udpFlow {
 // carry opens the tunnel for one sender and carries its datagrams until the flow is idle or
 // the tunnel closes.
 func (e *PacketExporter) carry(ctx context.Context, f *udpFlow) {
-	remote, err := e.agent.Dial(ctx, e.tunnelID)
-	if err == nil {
-		if _, udp := remote.(*transport.DatagramConn); !udp {
-			_ = remote.Close()
-			err = errors.New("it is a TCP tunnel, which a UDP port cannot carry")
-		}
-	}
+	remote, err := e.agent.DialPacketFrom(ctx, e.tunnelID, netip.AddrPort{}, netip.AddrPort{})
 	if err != nil {
 		logs.Errorf("tunnel %s: could not reach it, dropping what %s sends: %v", e.tunnelID, f.addr, err)
 		select {

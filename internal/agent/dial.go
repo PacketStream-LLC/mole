@@ -24,11 +24,23 @@ func (a *Agent) Dial(ctx context.Context, tunnelID string) (net.Conn, error) {
 // agent's own address in traffic statistics and the PROXY protocol header, but only
 // when this agent signed in with an administrative credential. Zero values name no one.
 func (a *Agent) DialFrom(ctx context.Context, tunnelID string, src, dst netip.AddrPort) (net.Conn, error) {
-	o := dialOrigin{src: src, dst: dst}
+	return a.dial(ctx, tunnelID, dialOrigin{src: src, dst: dst})
+}
+
+// ErrNotUDP is the answer to a dial for datagrams of a tunnel that carries TCP.
+var ErrNotUDP = errors.New("it is a TCP tunnel, which cannot carry datagrams")
+
+// DialPacketFrom is DialFrom for datagrams: it fails with ErrNotUDP for a TCP tunnel, as
+// soon as the tower says what the tunnel carries and before anything reaches its target.
+func (a *Agent) DialPacketFrom(ctx context.Context, tunnelID string, src, dst netip.AddrPort) (net.Conn, error) {
+	return a.dial(ctx, tunnelID, dialOrigin{src: src, dst: dst, packet: true})
+}
+
+func (a *Agent) dial(ctx context.Context, tunnelID string, o dialOrigin) (net.Conn, error) {
 	if cached, ok := a.brokers.reusable(tunnelID); ok {
 		conn, err := a.connect(ctx, &cached, o)
-		if err == nil {
-			return conn, nil
+		if err == nil || errors.Is(err, ErrNotUDP) {
+			return conn, err
 		}
 		a.brokers.forget(tunnelID, cached.Ticket)
 		if ctx.Err() != nil {
@@ -52,7 +64,7 @@ func (a *Agent) DialFrom(ctx context.Context, tunnelID string, src, dst netip.Ad
 	}
 	logs.Debugf("tunnel %s: dialing %s over %s failed: %v",
 		tunnelID, resp.Endpoint.Address, resp.Endpoint.Transport, err)
-	if resp.Mode != protocol.ModeDirect {
+	if resp.Mode != protocol.ModeDirect || errors.Is(err, ErrNotUDP) {
 		return nil, err
 	}
 
@@ -83,8 +95,12 @@ func (a *Agent) broker(ctx context.Context, tunnelID string, forceRelay bool) (p
 	return resp, nil
 }
 
-// dialOrigin is the end user a stream is opened for, when a front proxy names one.
-type dialOrigin struct{ src, dst netip.AddrPort }
+// dialOrigin is the end user a stream is opened for, when a front proxy names one, and
+// whether the caller sends datagrams.
+type dialOrigin struct {
+	src, dst netip.AddrPort
+	packet   bool
+}
 
 func (o dialOrigin) addr(ap netip.AddrPort) string {
 	if !ap.IsValid() {
@@ -97,6 +113,9 @@ func (o dialOrigin) addr(ap netip.AddrPort) string {
 // if that one cannot be reached from here, over each fallback in turn. On success resp
 // names the endpoint that worked, so a reused session goes straight to it.
 func (a *Agent) connect(ctx context.Context, resp *protocol.BrokerResponsePayload, o dialOrigin) (net.Conn, error) {
+	if o.packet && resp.Protocol != protocol.ProtocolUDP {
+		return nil, ErrNotUDP
+	}
 	conn, err := a.connectVia(ctx, resp.Endpoint, *resp, o)
 	for _, ep := range resp.Fallbacks {
 		if err == nil || ctx.Err() != nil {

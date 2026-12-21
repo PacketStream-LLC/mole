@@ -6,7 +6,10 @@ package e2e
 import (
 	"bytes"
 	"context"
+	"errors"
 	"net"
+	"net/netip"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -45,11 +48,14 @@ func startUDPEcho(t *testing.T) string {
 }
 
 // setupUDP starts a tower, a server and an exporter with one UDP tunnel, and a consumer.
-func setupUDP(t *testing.T, ctx context.Context, mode molesdk.Mode) (*molesdk.Client, string) {
+func setupUDP(t *testing.T, ctx context.Context, mode molesdk.Mode) (consumer *molesdk.Client, tunnelID, towerURL string) {
 	t.Helper()
 	const token = "test-token"
-	towerURL := startTower(t, config.TowerConfig{BootstrapToken: token})
-	startServerAgent(t, ctx, towerURL, token, "server")
+	towerURL = startTower(t, config.TowerConfig{BootstrapToken: token})
+	startServerAgentCfg(t, ctx, config.ServerConfig{
+		TowerURL: towerURL, Token: token, Name: "server", WSListen: "127.0.0.1:0",
+		StateFile: filepath.Join(t.TempDir(), "server.state.json"), TrafficReport: trafficReportEvery,
+	})
 	cfg := config.ClientConfig{TowerURL: towerURL, Token: token, Name: "exporter", StateFile: filepath.Join(t.TempDir(), "exporter.state.json")}
 	registerClientAs(t, ctx, cfg, auth.BearerAuthorizer(token))
 	tun, err := towerclient.NewREST(towerURL, auth.BearerAuthorizer(token)).CreateTunnel(ctx, protocol.CreateTunnelRequest{
@@ -62,9 +68,9 @@ func setupUDP(t *testing.T, ctx context.Context, mode molesdk.Mode) (*molesdk.Cl
 		t.Fatalf("the tower recorded protocol %q", tun.Protocol)
 	}
 	startClientCfg(t, ctx, cfg)
-	consumer := connectSDK(t, ctx, molesdk.Options{TowerURL: towerURL, Token: token, StateFile: filepath.Join(t.TempDir(), "consumer.state.json")})
+	consumer = connectSDK(t, ctx, molesdk.Options{TowerURL: towerURL, Token: token, StateFile: filepath.Join(t.TempDir(), "consumer.state.json")})
 	t.Cleanup(func() { _ = consumer.Close() })
-	return consumer, tun.ID
+	return consumer, tun.ID, towerURL
 }
 
 // ask sends one datagram and returns the answer's two parts, resending as a UDP client does.
@@ -98,7 +104,7 @@ func TestUDPTunnelCarriesDatagrams(t *testing.T) {
 			t.Parallel()
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
-			consumer, id := setupUDP(t, ctx, mode)
+			consumer, id, _ := setupUDP(t, ctx, mode)
 			conn := dialTunnel(t, ctx, consumer, id)
 			defer conn.Close()
 			if mode == molesdk.ModeDirect && conn.LocalAddr().Network() != "udp" {
@@ -111,6 +117,67 @@ func TestUDPTunnelCarriesDatagrams(t *testing.T) {
 	}
 }
 
+// A front proxy dials a UDP tunnel per sender on the sender's behalf, so mole records the
+// sender. A TCP tunnel is refused before anything reaches its target.
+func TestDialPacketFrom(t *testing.T) {
+	t.Parallel()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	consumer, id, towerURL := setupUDP(t, ctx, molesdk.ModeRelayed)
+	src, dst := netip.MustParseAddrPort("203.0.113.7:40000"), netip.MustParseAddrPort("198.51.100.1:53")
+	// Every stream of the session names src: the store keeps one address per session.
+	var conn net.Conn
+	waitFor(t, func() bool { // until the exporter is connected
+		c, err := consumer.DialPacketFrom(ctx, id, src, dst)
+		conn = c
+		return err == nil
+	}, "a datagram tunnel dialed for the sender")
+	defer conn.Close()
+	ask(t, conn, "hello")
+	waitForTraffic(t, ctx, towerURL, "test-token", url.Values{"group_by": {"tunnel,src_ip"}}, func(r protocol.TrafficResponse) bool {
+		for _, row := range r.Rows {
+			if row.TunnelID == id && row.SrcIP == src.Addr().String() && row.BytesUp > 0 {
+				return true
+			}
+		}
+		return false
+	})
+
+	udp, err := consumer.GetTunnel(ctx, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	tcp, err := towerclient.NewREST(towerURL, auth.BearerAuthorizer("test-token")).CreateTunnel(ctx, protocol.CreateTunnelRequest{
+		ClientID: udp.ClientID, Name: "web", Target: ln.Addr().String(), Mode: string(molesdk.ModeRelayed),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c, err := consumer.DialPacketFrom(ctx, tcp.ID, src, dst); !errors.Is(err, molesdk.ErrNotUDP) {
+		if c != nil {
+			_ = c.Close()
+		}
+		t.Fatalf("a TCP tunnel was dialed for datagrams: %v", err)
+	}
+	accepted := make(chan struct{}, 1)
+	go func() {
+		if c, err := ln.Accept(); err == nil {
+			_ = c.Close()
+			accepted <- struct{}{}
+		}
+	}()
+	select {
+	case <-accepted:
+		t.Error("the refused dial still opened a connection to the TCP tunnel's target")
+	case <-time.After(500 * time.Millisecond):
+	}
+}
+
 // Two senders on one exported port are two flows: the target sees two sources, and each
 // gets its own answers. A flow nothing uses is ended, and the next datagram opens another.
 func TestUDPExportGivesEachSenderItsOwnFlow(t *testing.T) {
@@ -119,7 +186,7 @@ func TestUDPExportGivesEachSenderItsOwnFlow(t *testing.T) {
 	t.Cleanup(func() { agent.FlowIdle = idle })
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	consumer, id := setupUDP(t, ctx, molesdk.ModeRelayed)
+	consumer, id, _ := setupUDP(t, ctx, molesdk.ModeRelayed)
 	_ = dialTunnel(t, ctx, consumer, id).Close()
 
 	pc, err := net.ListenPacket("udp", "127.0.0.1:0")
