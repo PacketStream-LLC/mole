@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/url"
 	"path"
@@ -13,11 +14,9 @@ import (
 	"time"
 
 	"github.com/spf13/cobra"
-)
 
-// releasesURL is where mole's releases are published: scripts/install.sh downloads from
-// the same place. A variable for the tests.
-var releasesURL = "https://github.com/PacketStream-LLC/mole/releases"
+	"github.com/PacketStream-LLC/mole/pkg/release"
+)
 
 // updateCheck is what `mole update check --json` prints.
 type updateCheck struct {
@@ -38,8 +37,8 @@ func newUpdateCmd() *cobra.Command {
 	check := &cobra.Command{
 		Use:   "check",
 		Short: "Say whether a newer mole has been released",
-		Long: "Says whether a newer mole has been released. It asks GitHub only where the latest\n" +
-			"release is, and changes nothing: run the install script again to update.",
+		Long: "Says whether a newer mole has been released. It asks only where the latest release\n" +
+			"is, and changes nothing: run the install script again to update.",
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			ctx, cancel := context.WithTimeout(cmd.Context(), 15*time.Second)
@@ -66,11 +65,67 @@ func newUpdateCmd() *cobra.Command {
 	return cmd
 }
 
-// checkUpdate finds the latest release by where GitHub redirects "latest" to, which
-// takes no API call and so has no rate limit to run into.
+// checkUpdate finds the latest release where release.URL says releases are.
 func checkUpdate(ctx context.Context, current, asset string) (updateCheck, error) {
 	res := updateCheck{Current: strings.TrimPrefix(current, "v")}
-	at := releasesURL + "/latest"
+	base, static := release.URL()
+	if static {
+		return checkStatic(ctx, base, res, asset)
+	}
+	return checkGitHub(ctx, base, res, asset)
+}
+
+// checkStatic reads the latest tag from <base>/latest/VERSION, and looks for the asset in
+// <base>/<tag>/.
+func checkStatic(ctx context.Context, base string, res updateCheck, asset string) (updateCheck, error) {
+	resp, err := httpDo(ctx, http.MethodGet, base+"/latest/VERSION")
+	if err != nil {
+		return res, err
+	}
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 64))
+	resp.Body.Close()
+	if err != nil {
+		return res, err
+	}
+	tag := strings.TrimSpace(string(body))
+	if _, ok := parseVersion(tag); resp.StatusCode != http.StatusOK || !ok {
+		return res, fmt.Errorf("no release found at %s (%d)", base, resp.StatusCode)
+	}
+	res.Latest, res.URL = strings.TrimPrefix(tag, "v"), base+"/"+url.PathEscape(tag)+"/"+url.PathEscape(asset)
+	if !newer(res.Latest, res.Current) {
+		return res, nil
+	}
+	if asset != "" {
+		resp, err := httpDo(ctx, http.MethodHead, res.URL)
+		if err != nil {
+			return res, err
+		}
+		resp.Body.Close()
+		// The tag is written last, but a release can still be missing one file, as one
+		// without its app yet.
+		if resp.StatusCode == http.StatusNotFound {
+			return res, nil
+		}
+		if resp.StatusCode >= 400 {
+			return res, fmt.Errorf("%s answered %d", res.URL, resp.StatusCode)
+		}
+	}
+	res.Available = true
+	return res, nil
+}
+
+func httpDo(ctx context.Context, method, at string) (*http.Response, error) {
+	req, err := http.NewRequestWithContext(ctx, method, at, nil)
+	if err != nil {
+		return nil, err
+	}
+	return http.DefaultClient.Do(req)
+}
+
+// checkGitHub finds the latest release by where GitHub redirects "latest" to, which
+// takes no API call and so has no rate limit to run into.
+func checkGitHub(ctx context.Context, base string, res updateCheck, asset string) (updateCheck, error) {
+	at := base + "/latest"
 	if asset != "" {
 		at += "/download/" + url.PathEscape(asset)
 	}

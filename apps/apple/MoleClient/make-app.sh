@@ -1,7 +1,8 @@
 #!/bin/sh
 # Builds build/Mole.app for both kinds of Mac, with the mole CLI inside, and signs it.
 #   apps/apple/MoleClient/make-app.sh && open build/Mole.app
-# VERSION is what the app and its CLI say they are (default 0.0.0).
+# VERSION is what the app and its CLI say they are (default 0.0.0). MOLE_CLI_ROOT builds the CLI
+# from another module's ./cmd/mole (see build-cli.sh).
 # SIGN_IDENTITY is the certificate to sign with, by name. Without it the app is signed ad hoc: it
 # never takes a certificate from the keychain on its own.
 set -eu

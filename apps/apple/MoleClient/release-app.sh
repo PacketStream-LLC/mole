@@ -3,6 +3,7 @@
 # and stapled, in build/release/Mole.dmg.
 #   VERSION=0.3.1 apps/apple/MoleClient/release-app.sh
 # TEAM is the Apple team that signs and notarizes (default: the one mole ships under).
+# MOLE_CLI_ROOT builds the CLI from another module's ./cmd/mole (see build-cli.sh).
 # The keychain must have that certificate. Apple notarizes it through the account signed in to
 # Xcode (Settings > Accounts), or, where there is none, as in release.yml, through an App Store
 # Connect team key: NOTARY_KEY (the .p8 file), NOTARY_KEY_ID and NOTARY_ISSUER_ID. Either must

@@ -1,9 +1,11 @@
 #!/bin/sh
 # Xcode's build phase: the mole CLI into the app's Helpers, one slice for each architecture being built.
 # The app runs this CLI for everything mole does. Go must be installed.
+# MOLE_CLI_ROOT is a Go module whose ./cmd/mole to build instead of this repository's, as a
+# distribution of mole builds its own CLI into the app.
 set -eu
 PATH="$PATH:/usr/local/go/bin:/opt/homebrew/bin:/usr/local/bin"
-cd "$SRCROOT/../.."
+cd "${MOLE_CLI_ROOT:-$SRCROOT/../..}"
 slices=
 for a in $ARCHS; do
   GOOS=darwin GOARCH=$(echo "$a" | sed s/x86_64/amd64/) CGO_ENABLED=0 go build -trimpath \

@@ -1,4 +1,5 @@
-# Installs the mole client on Windows, from this repository's GitHub releases:
+# Installs the mole client on Windows, from its releases (this repository's on GitHub, unless
+# the tower serving the script says they are elsewhere):
 #
 #   irm <your tower>/install.ps1 | iex      (the tower fills in its own address)
 #   irm https://raw.githubusercontent.com/PacketStream-LLC/mole/main/scripts/install.ps1 | iex
@@ -16,7 +17,9 @@ $dir = if ($env:MOLE_BIN_DIR) { $env:MOLE_BIN_DIR } else { Join-Path $env:LOCALA
 
 # The only Windows build is amd64; Windows on ARM runs it too.
 $asset = 'mole-windows-amd64.exe'
-$base = "https://github.com/$repo/releases/latest/download"
+# A tower serves this script with where its releases are here, when not on GitHub.
+$downloadBase = ''
+$base = if ($downloadBase) { $downloadBase } else { "https://github.com/$repo/releases/latest/download" }
 $exe = Join-Path $dir 'mole.exe'
 $new = Join-Path $dir 'mole.exe.new'
 $sums = Join-Path $dir 'SHA256SUMS.new'

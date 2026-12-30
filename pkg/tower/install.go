@@ -6,6 +6,7 @@ import (
 
 	"github.com/gofiber/fiber/v3"
 
+	"github.com/PacketStream-LLC/mole/pkg/release"
 	"github.com/PacketStream-LLC/mole/scripts"
 )
 
@@ -23,16 +24,34 @@ func (s *Server) handleInstallPowerShell(c fiber.Ctx) error {
 	return c.SendString(installPowerShell(cmp.Or(s.cfg.ExternalURL, c.BaseURL())))
 }
 
-// installScript is scripts/install.sh with tower as its default, single-quoted for sh. The
-// address can come from a Host header, so the quoting is what keeps it from being code.
+// installScript is scripts/install.sh with tower as its default and the releases it
+// downloads from filled in, single-quoted for sh. The address can come from a Host header,
+// so the quoting is what keeps it from being code.
 func installScript(tower string) string {
-	quoted := "'" + strings.ReplaceAll(tower, "'", `'\''`) + "'"
-	return strings.Replace(scripts.Install, "\ndefault_tower=''\n", "\ndefault_tower="+quoted+"\n", 1)
+	q := func(v string) string { return "'" + strings.ReplaceAll(v, "'", `'\''`) + "'" }
+	return strings.NewReplacer(
+		"\ndefault_tower=''\n", "\ndefault_tower="+q(tower)+"\n",
+		"\ndownload_base=''\n", "\ndownload_base="+q(downloadBase())+"\n",
+	).Replace(scripts.Install)
 }
 
 // installPowerShell does the same for scripts/install.ps1. PowerShell doubles a quote
 // inside a single-quoted string, and takes the curly single quotes for quotes too.
 func installPowerShell(tower string) string {
-	quoted := "'" + strings.NewReplacer("'", "''", "‘", "‘‘", "’", "’’", "‚", "‚‚", "‛", "‛‛").Replace(tower) + "'"
-	return strings.Replace(scripts.InstallPS, "\n$defaultTower = ''\n", "\n$defaultTower = "+quoted+"\n", 1)
+	q := func(v string) string {
+		return "'" + strings.NewReplacer("'", "''", "‘", "‘‘", "’", "’’", "‚", "‚‚", "‛", "‛‛").Replace(v) + "'"
+	}
+	return strings.NewReplacer(
+		"\n$defaultTower = ''\n", "\n$defaultTower = "+q(tower)+"\n",
+		"\n$downloadBase = ''\n", "\n$downloadBase = "+q(downloadBase())+"\n",
+	).Replace(scripts.InstallPS)
+}
+
+// downloadBase is where the latest release's files are, or empty for the scripts' own
+// default, GitHub.
+func downloadBase() string {
+	if _, static := release.URL(); static {
+		return release.LatestDownload()
+	}
+	return ""
 }

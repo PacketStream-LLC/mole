@@ -1,5 +1,6 @@
 #!/bin/sh
-# Installs the mole client from this repository's GitHub releases:
+# Installs the mole client from its releases (this repository's on GitHub, unless the tower
+# serving the script says they are elsewhere):
 #
 #   curl -fsSL <your tower>/install.sh | sh      (the tower fills in its own address)
 #   curl -fsSL https://raw.githubusercontent.com/PacketStream-LLC/mole/main/scripts/install.sh | sh
@@ -62,7 +63,9 @@ tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 
 asset=mole-$os-$arch
-base=https://github.com/$repo/releases/latest/download
+# A tower serves this script with where its releases are here, when not on GitHub.
+download_base=''
+base=${download_base:-https://github.com/$repo/releases/latest/download}
 say "Downloading $asset"
 fetch "$base/SHA256SUMS" "$tmp/SHA256SUMS"
 fetch "$base/$asset" "$tmp/$asset"

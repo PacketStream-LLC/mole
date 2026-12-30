@@ -79,7 +79,10 @@ func main() { cli.ExecuteServer() }
 
 The extension points are `auth.Register` (an auth provider and its ownership store),
 `cli.SetDefaultTowerURL` / `cli.SetLoginCallbackPage` / `cli.AddLoginInput` (the
-client's defaults) and `webui.Override` (the admin UI the tower serves).
+client's defaults), `release.Set` (where `mole update check` and the tower's install scripts
+find releases: a GitHub releases page, or a bucket holding `<tag>/<file>`, the latest
+release's files in `latest/` and its tag in `latest/VERSION`) and `webui.Override` (the
+admin UI the tower serves).
 
 ## License
 
